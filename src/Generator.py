@@ -1,6 +1,7 @@
 from src.models import (MinimalAnswer, MinimalSource, StudentSearchResults,
                         MinimalSearchResults, StudentSearchResultsAndAnswer)
 from transformers import pipeline
+from tqdm import tqdm
 
 MODEL_NAME = "Qwen/Qwen3-0.6B"
 
@@ -50,7 +51,7 @@ class Generator():
     def single_answer(self, search_results: MinimalSearchResults
                       ) -> MinimalAnswer:
         prompt = self.build_context(search_results.question,
-                                    search_results.retrieved_sources)
+                                    search_results.retrieved_sources[:3])
         answer = self.generate(prompt)
         return MinimalAnswer(
             question_id=search_results.question_id,
@@ -61,8 +62,10 @@ class Generator():
 
     def dataset_answer(self, student_search_results: StudentSearchResults
                        ) -> StudentSearchResultsAndAnswer:
-        return StudentSearchResultsAndAnswer(
-            search_results=[
-                self.single_answer(search_results)
-                for search_results in student_search_results.search_results],
-            k=student_search_results.k)
+        ssra = StudentSearchResultsAndAnswer(search_results=[],
+                                             k=student_search_results.k)
+        for search_result in tqdm(student_search_results.search_results,
+                                  desc="Answering dataset questions",
+                                  unit="question"):
+            ssra.search_results.append(self.single_answer(search_result))
+        return ssra

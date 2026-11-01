@@ -5,6 +5,7 @@ from .models import (MinimalSource, MinimalSearchResults,
 import os
 import json
 from .Indexer import Indexer
+from tqdm import tqdm
 
 
 class Retriever():
@@ -69,7 +70,9 @@ class Retriever():
     def dataset_retrieve(self, rag_dataset: RagDataset, k: int
                          ) -> StudentSearchResults:
         student_search_results = StudentSearchResults(search_results=[], k=k)
-        for qst in rag_dataset.rag_questions:
+        for qst in tqdm(rag_dataset.rag_questions,
+                        desc="Retrieving sources for dataset",
+                        unit="question"):
             question_id = qst.question_id
             question = qst.question
             retrieved_sources = self.single_retrieve(question, k)

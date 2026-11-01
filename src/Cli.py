@@ -4,12 +4,13 @@ from .Indexer import Indexer
 from .Chunker import Chunker
 from .Retriever import Retriever
 from .Generator import Generator
-from .models import (AnsweredQuestion, MinimalAnswer, MinimalSearchResults, MinimalSource, RagDataset,
-                     StudentSearchResults, StudentSearchResultsAndAnswer)
+from .models import (MinimalAnswer, MinimalSearchResults, MinimalSource,
+                     RagDataset, StudentSearchResults, StudentSearchResultsAndAnswer)
 from pathlib import Path
 from pydantic import ValidationError
 import os
 import json
+from tqdm import tqdm
 
 RAW_DIR = "data/raw"
 PROCESSED_DIR = "data/processed"
@@ -46,8 +47,10 @@ class CLI():
         indexer = Indexer()
         chunker = Chunker(max_chunk_size, indexer)
 
-        for file_path in self.files_path:
+        for file_path in tqdm(self.files_path,
+                              desc="Indexing raw data", unit="file"):
             chunker.chunk_file(file_path)
+        print(f"Indexed data and saved under '{PROCESSED_DIR}'")
 
         try:
             os.makedirs(PROCESSED_DIR, exist_ok=True)
@@ -99,6 +102,7 @@ class CLI():
             save_dir.mkdir(parents=True, exist_ok=True)
             with open(path_to_save, "w", encoding="utf-8") as f:
                 json.dump(ssr.model_dump(), f, indent=4)
+            print(f"Search results saved under '{path_to_save}'")
         except FileNotFoundError as e:
             print(f"Error occurred while saving search results: {e}")
 
