@@ -1,11 +1,4 @@
-data/raw/
-data/processed/
-data/datasets/
-data/output/
-vllm-0.10.1/
-vllm-0.10.1.zip
-datasets_public/
-datasets_public.zip
+data
 moulinette
 moulinette-ubuntu
 moulinette-fedora
@@ -23,4 +16,4 @@ __pycache__/
 .pytest_cache/
 .coverage
 test.txt
-source.json   
+sources.json   

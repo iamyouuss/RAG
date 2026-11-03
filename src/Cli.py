@@ -4,8 +4,9 @@ from .Indexer import Indexer
 from .Chunker import Chunker
 from .Retriever import Retriever
 from .Generator import Generator
-from .models import (MinimalAnswer, MinimalSearchResults, MinimalSource,
-                     RagDataset, StudentSearchResults, StudentSearchResultsAndAnswer)
+from .models import (AnsweredQuestion, MinimalAnswer, MinimalSearchResults, MinimalSource,
+                     RagDataset, StudentSearchResults,
+                     StudentSearchResultsAndAnswer)
 from pathlib import Path
 from pydantic import ValidationError
 import os
@@ -14,6 +15,8 @@ from tqdm import tqdm
 
 RAW_DIR = "data/raw"
 PROCESSED_DIR = "data/processed"
+SSR = "data/output/search_results"
+SSRA = "data/output/search_results_and_answer"
 
 
 class CLI():
@@ -37,8 +40,12 @@ class CLI():
                     file_path = os.path.join(root, file)
                     self.files_path.append(file_path)
 
-    def index(self, max_chunk_size: int = 2000) -> None:
-        self.process_data(RAW_DIR)
+    def index(self, max_chunk_size: int = 2000, raw_dir: str = RAW_DIR,
+              processed_dir: str = PROCESSED_DIR) -> None:
+        if not os.path.exists(raw_dir):
+            print("Error: Raw data directory not found")
+            return
+        self.process_data(raw_dir)
 
         if max_chunk_size <= 0:
             print(f"Invalid value for max_chunk_size: {max_chunk_size}. "
@@ -67,8 +74,9 @@ class CLI():
         except FileNotFoundError as e:
             print(f"Error occurred while saving index and sources: {e}")
 
-    def search(self, query: str, k: int) -> None:
-        retriever = self.init_retriever(PROCESSED_DIR)
+    def search(self, query: str, k: int, processed_dir: str = PROCESSED_DIR
+               ) -> None:
+        retriever = self.init_retriever(processed_dir)
         if retriever is None:
             return
         sources = retriever.single_retrieve(query, k)
@@ -76,9 +84,8 @@ class CLI():
             print(f"{source.file_path} [{source.first_character_index}:"
                   f"{source.last_character_index}]")
 
-    def search_dataset(self, dataset_path: str, k: int,
-                       save_directory: str = "data/output/search_results"
-                       ) -> None:
+    def search_dataset(self, dataset_path: str, k: int, save_directory:
+                       str = SSR, processed_dir: str = PROCESSED_DIR) -> None:
         try:
             with open(dataset_path, "r", encoding="utf-8") as f:
                 questions = json.load(f)
@@ -90,7 +97,7 @@ class CLI():
             print(f"Error occurred while loading dataset: {e}")
             return
 
-        retriever = self.init_retriever(PROCESSED_DIR)
+        retriever = self.init_retriever(processed_dir)
         if retriever is None:
             return
 
@@ -106,8 +113,9 @@ class CLI():
         except FileNotFoundError as e:
             print(f"Error occurred while saving search results: {e}")
 
-    def answer(self, query: str, k: int) -> None:
-        retriever = self.init_retriever(PROCESSED_DIR)
+    def answer(self, query: str, k: int, processed_dir: str = PROCESSED_DIR
+               ) -> None:
+        retriever = self.init_retriever(processed_dir)
         if retriever is None:
             return
         sources: list[MinimalSource] = retriever.single_retrieve(query, k)
@@ -125,10 +133,8 @@ class CLI():
             print(f"{source.file_path} [{source.first_character_index}:"
                   f"{source.last_character_index}]")
 
-    def answer_dataset(
-            self, student_search_results_path: str,
-            save_directory: str = "data/output/search_results_and_answer"
-            ) -> None:
+    def answer_dataset(self, student_search_results_path: str,
+                       save_directory: str = SSRA) -> None:
         try:
             with open(student_search_results_path, 'r', encoding="utf-8") as f:
                 results = json.load(f)
@@ -151,5 +157,65 @@ class CLI():
         except FileNotFoundError as e:
             print(f"Error occurred while saving search results and anwers:{e}")
 
-    def evaluate(self) -> None:
-        ...
+    def calculate_iou(self, start1: int, end1: int, start2: int, end2: int
+                      ) -> float:
+        intersection = max(0, min(end1, end2) - max(start1, start2))
+        union = max(end1, end2) - min(start1, start2)
+        return intersection / union if union > 0 else 0.0
+
+    def get_recall(self, search_results: StudentSearchResults, rag: RagDataset
+                   ) -> float:
+        qst_dict = {qst.question_id: qst for qst in rag.rag_questions}
+        found = 0
+        total_qst = len(search_results.search_results)
+        for search_result in tqdm(search_results.search_results,
+                                  desc="Analysing retrieval quality",
+                                  unit="question"):
+            q = qst_dict.get(search_result.question_id)
+            if not isinstance(q, AnsweredQuestion):
+                continue
+            expected_source = q.sources[0]
+            for s in search_result.retrieved_sources:
+                if s.file_path == expected_source.file_path:
+                    if self.calculate_iou(
+                        s.first_character_index, s.last_character_index,
+                        expected_source.first_character_index,
+                        expected_source.last_character_index
+                    ) >= 0.05:
+                        found += 1
+                        break
+        return (found / total_qst)
+
+    def evaluate(self, student_search_results_path: str, dataset_path: str
+                 ) -> None:
+        try:
+            with open(student_search_results_path, "r", encoding="utf-8") as f:
+                content = json.load(f)
+                search_results = StudentSearchResults(**content)
+        except FileNotFoundError:
+            print(f"Error: File '{student_search_results_path}' not found")
+            return
+        except ValidationError:
+            print("Error: wrong data format provided")
+            return
+
+        try:
+            with open(dataset_path, "r", encoding="utf-8") as f:
+                content = json.load(f)
+                rag = RagDataset(**content)
+        except FileNotFoundError:
+            print(f"Error: File '{dataset_path}' not found")
+            return
+        except ValidationError:
+            print("Error: wrong data format provided")
+            return
+
+        total_qst = len(search_results.search_results)
+        recall = self.get_recall(search_results, rag)
+
+        if total_qst > 0:
+            print(f"Evaluation results for {total_qst} questions")
+            print("====================================")
+            print(f"Recall@{search_results.k}: {recall:.2f} ({recall * 100}%)")
+        else:
+            print("No valid questions found to evaluate.")
