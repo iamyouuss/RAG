@@ -5,8 +5,7 @@ install:
 run:
 	clear
 	uv run python -m src index --max_chunk_size 2000
-	@echo "-----------------------------------------------------------------------------------------------------------------------------------------"
-	uv run python -m src search_dataset data/datasets/UnansweredQuestions/dataset_docs_public.json 10 data/output/search_results/UnansweredQuestions
+	uv run python -m src search_dataset  10 data/output/search_results/UnansweredQuestions
 	@echo "-----------------------------------------------------------------------------------------------------------------------------------------"
 	uv run python -m src search_dataset data/datasets/UnansweredQuestions/dataset_code_public.json 10 data/output/search_results/UnansweredQuestions
 	@echo "-----------------------------------------------------------------------------------------------------------------------------------------"

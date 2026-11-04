@@ -49,3 +49,11 @@ class StudentSearchResults(BaseModel):
 class StudentSearchResultsAndAnswer(BaseModel):
     search_results: List[MinimalAnswer]
     k: int
+
+
+class Colors():
+    blue: str = "\033[1;36m"
+    green: str = "\033[32m"
+    purple: str = "\033[1;35m"
+    yellow: str = "\033[33m"
+    reset: str = "\033[0m"

@@ -1,12 +1,13 @@
+import subprocess
 import uuid
 
 from .Indexer import Indexer
 from .Chunker import Chunker
 from .Retriever import Retriever
 from .Generator import Generator
-from .models import (AnsweredQuestion, MinimalAnswer, MinimalSearchResults, MinimalSource,
-                     RagDataset, StudentSearchResults,
-                     StudentSearchResultsAndAnswer)
+from .models import (AnsweredQuestion, MinimalAnswer, MinimalSearchResults,
+                     MinimalSource, RagDataset, StudentSearchResults,
+                     StudentSearchResultsAndAnswer, Colors as c)
 from pathlib import Path
 from pydantic import ValidationError
 import os
@@ -17,6 +18,10 @@ RAW_DIR = "data/raw"
 PROCESSED_DIR = "data/processed"
 SSR = "data/output/search_results"
 SSRA = "data/output/search_results_and_answer"
+UQST = "data/datasets/UnansweredQuestions"
+AQST = "data/datasets/AnsweredQuestions"
+DOCS = "dataset_docs_public.json"
+CODE = "dataset_code_public.json"
 
 
 class CLI():
@@ -74,8 +79,8 @@ class CLI():
         except FileNotFoundError as e:
             print(f"Error occurred while saving index and sources: {e}")
 
-    def search(self, query: str, k: int, processed_dir: str = PROCESSED_DIR
-               ) -> None:
+    def search(self, query: str, k: int = 10,
+               processed_dir: str = PROCESSED_DIR) -> None:
         retriever = self.init_retriever(processed_dir)
         if retriever is None:
             return
@@ -84,7 +89,7 @@ class CLI():
             print(f"{source.file_path} [{source.first_character_index}:"
                   f"{source.last_character_index}]")
 
-    def search_dataset(self, dataset_path: str, k: int, save_directory:
+    def search_dataset(self, dataset_path: str, k: int = 10, save_directory:
                        str = SSR, processed_dir: str = PROCESSED_DIR) -> None:
         try:
             with open(dataset_path, "r", encoding="utf-8") as f:
@@ -113,8 +118,8 @@ class CLI():
         except FileNotFoundError as e:
             print(f"Error occurred while saving search results: {e}")
 
-    def answer(self, query: str, k: int, processed_dir: str = PROCESSED_DIR
-               ) -> None:
+    def answer(self, query: str, k: int = 10,
+               processed_dir: str = PROCESSED_DIR) -> None:
         retriever = self.init_retriever(processed_dir)
         if retriever is None:
             return
@@ -219,3 +224,98 @@ class CLI():
             print(f"Recall@{search_results.k}: {recall:.2f} ({recall * 100}%)")
         else:
             print("No valid questions found to evaluate.")
+
+    """ def run_full_pipeline(self) -> None:
+        print(
+            f"{c.blue}---------------------------Indexing---------------------------{c.reset}")
+        self.index()
+        print()
+
+        print(f"{c.blue}-------------Retrieving sources for docs datasets-------------{c.reset}")
+        self.search_dataset(dataset_path=f"{UQST}/{DOCS}")
+        print()
+
+        print(f"{c.blue}-------------Retrieving sources for code datasets-------------{c.reset}")
+        self.search_dataset(dataset_path=f"{UQST}/{CODE}")
+        print()
+
+        print(f"{c.blue}-------------Evaluating recall for docs datasets--------------{c.reset}")
+        self.evaluate(student_search_results_path=f"{SSR}/{DOCS}",
+                      dataset_path=f"{AQST}/{DOCS}")
+        print()
+
+        print(f"{c.blue}-------------Evaluating recall for code datasets--------------{c.reset}")
+        self.evaluate(student_search_results_path=f"{SSR}/{CODE}",
+                      dataset_path=f"{AQST}/{CODE}")
+        print()
+
+        print(f"{c.blue}--------------Running moulinette for docs recall--------------{c.reset}")
+        results = subprocess.run([
+            "./moulinette", "evaluate_student_search_results",
+            f"{SSR}/UnansweredQuestions/{DOCS}", f"{AQST}/{DOCS}"],
+            capture_output=True, text=True)
+        print(results.stdout)
+        print()
+
+        print(f"{c.blue}--------------Running moulinette for code recall--------------{c.reset}")
+        results = subprocess.run([
+            "./moulinette", "evaluate_student_search_results",
+            f"{SSR}/UnansweredQuestions/{CODE}", f"{AQST}/{CODE}"],
+            capture_output=True, text=True)
+        print(results.stdout)
+ """
+
+    def run_full_pipeline(self) -> None:
+        width = 70
+        print("=" * width)
+        print(f"{c.yellow}"
+              + " VLLM RAG PIPELINE - FULL EXECUTION ".center(width, "=")
+              + f"{c.reset}")
+        print("=" * width + "\n")
+
+        print(f"{c.blue}[1/4] INDEXING RAW DATA{c.reset}")
+        self.index()
+        print("\n")
+
+        print(f"{c.blue}[2/4] RETRIEVING SOURCES{c.reset}")
+        print("> Processing Docs dataset...")
+        self.search_dataset(dataset_path=f"{UQST}/{DOCS}")
+        print("> Processing Code dataset...")
+        self.search_dataset(dataset_path=f"{UQST}/{CODE}")
+        print("\n")
+
+        print(f"{c.blue}[3/4] INTERNAL EVALUATION{c.reset}")
+        print("[Docs]")
+        self.evaluate(student_search_results_path=f"{SSR}/{DOCS}",
+                      dataset_path=f"{AQST}/{DOCS}")
+        print("[Code]")
+
+        self.evaluate(student_search_results_path=f"{SSR}/{CODE}",
+                      dataset_path=f"{AQST}/{CODE}")
+        print("\n")
+
+        print(f"{c.blue}[4/4] OFFICIAL MOULINETTE EVALUATION{c.reset}")
+
+        print("[Docs]")
+        results_docs = subprocess.run([
+            "./moulinette", "evaluate_student_search_results",
+            f"{SSR}/UnansweredQuestions/{DOCS}", f"{AQST}/{DOCS}",
+            "--k", "10",
+            "--max_context_length", "2000"
+        ], capture_output=True, text=True)
+        print(results_docs.stdout)
+        print()
+
+        print("[Code]")
+        results_code = subprocess.run([
+            "./moulinette", "evaluate_student_search_results",
+            f"{SSR}/UnansweredQuestions/{CODE}", f"{AQST}/{CODE}",
+            "--k", "10",
+            "--max_context_length", "2000"
+        ], capture_output=True, text=True)
+        print(results_code.stdout)
+        print("\n" + "=" * width)
+        print(f"{c.green}"
+              + " PIPELINE COMPLETED ".center(width, "=")
+              + f"{c.reset}")
+        print("=" * width)
