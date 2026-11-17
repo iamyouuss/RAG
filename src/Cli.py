@@ -225,46 +225,6 @@ class CLI():
         else:
             print("No valid questions found to evaluate.")
 
-    """ def run_full_pipeline(self) -> None:
-        print(
-            f"{c.blue}---------------------------Indexing---------------------------{c.reset}")
-        self.index()
-        print()
-
-        print(f"{c.blue}-------------Retrieving sources for docs datasets-------------{c.reset}")
-        self.search_dataset(dataset_path=f"{UQST}/{DOCS}")
-        print()
-
-        print(f"{c.blue}-------------Retrieving sources for code datasets-------------{c.reset}")
-        self.search_dataset(dataset_path=f"{UQST}/{CODE}")
-        print()
-
-        print(f"{c.blue}-------------Evaluating recall for docs datasets--------------{c.reset}")
-        self.evaluate(student_search_results_path=f"{SSR}/{DOCS}",
-                      dataset_path=f"{AQST}/{DOCS}")
-        print()
-
-        print(f"{c.blue}-------------Evaluating recall for code datasets--------------{c.reset}")
-        self.evaluate(student_search_results_path=f"{SSR}/{CODE}",
-                      dataset_path=f"{AQST}/{CODE}")
-        print()
-
-        print(f"{c.blue}--------------Running moulinette for docs recall--------------{c.reset}")
-        results = subprocess.run([
-            "./moulinette", "evaluate_student_search_results",
-            f"{SSR}/UnansweredQuestions/{DOCS}", f"{AQST}/{DOCS}"],
-            capture_output=True, text=True)
-        print(results.stdout)
-        print()
-
-        print(f"{c.blue}--------------Running moulinette for code recall--------------{c.reset}")
-        results = subprocess.run([
-            "./moulinette", "evaluate_student_search_results",
-            f"{SSR}/UnansweredQuestions/{CODE}", f"{AQST}/{CODE}"],
-            capture_output=True, text=True)
-        print(results.stdout)
- """
-
     def run_full_pipeline(self) -> None:
         width = 70
         print("=" * width)
@@ -275,24 +235,25 @@ class CLI():
 
         print(f"{c.blue}[1/4] INDEXING RAW DATA{c.reset}")
         self.index()
-        print("\n")
+        print()
 
         print(f"{c.blue}[2/4] RETRIEVING SOURCES{c.reset}")
         print("> Processing Docs dataset...")
         self.search_dataset(dataset_path=f"{UQST}/{DOCS}")
         print("> Processing Code dataset...")
         self.search_dataset(dataset_path=f"{UQST}/{CODE}")
-        print("\n")
+        print()
 
         print(f"{c.blue}[3/4] INTERNAL EVALUATION{c.reset}")
         print("[Docs]")
         self.evaluate(student_search_results_path=f"{SSR}/{DOCS}",
                       dataset_path=f"{AQST}/{DOCS}")
+        print()
         print("[Code]")
 
         self.evaluate(student_search_results_path=f"{SSR}/{CODE}",
                       dataset_path=f"{AQST}/{CODE}")
-        print("\n")
+        print()
 
         print(f"{c.blue}[4/4] OFFICIAL MOULINETTE EVALUATION{c.reset}")
 
@@ -304,7 +265,6 @@ class CLI():
             "--max_context_length", "2000"
         ], capture_output=True, text=True)
         print(results_docs.stdout)
-        print()
 
         print("[Code]")
         results_code = subprocess.run([
@@ -314,7 +274,7 @@ class CLI():
             "--max_context_length", "2000"
         ], capture_output=True, text=True)
         print(results_code.stdout)
-        print("\n" + "=" * width)
+        print("=" * width)
         print(f"{c.green}"
               + " PIPELINE COMPLETED ".center(width, "=")
               + f"{c.reset}")

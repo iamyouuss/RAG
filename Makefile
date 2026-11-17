@@ -4,19 +4,7 @@ install:
 
 run:
 	clear
-	uv run python -m src index --max_chunk_size 2000
-	uv run python -m src search_dataset  10 data/output/search_results/UnansweredQuestions
-	@echo "-----------------------------------------------------------------------------------------------------------------------------------------"
-	uv run python -m src search_dataset data/datasets/UnansweredQuestions/dataset_code_public.json 10 data/output/search_results/UnansweredQuestions
-	@echo "-----------------------------------------------------------------------------------------------------------------------------------------"
-	uv run python -m src evaluate data/output/search_results/UnansweredQuestions/dataset_docs_public.json data/datasets/AnsweredQuestions/dataset_docs_public.json
-	@echo "-----------------------------------------------------------------------------------------------------------------------------------------"
-	uv run python -m src evaluate data/output/search_results/UnansweredQuestions/dataset_code_public.json data/datasets/AnsweredQuestions/dataset_code_public.json
-	@echo "-----------------------------------------------------------------------------------------------------------------------------------------"
-	./moulinette evaluate_student_search_results data/output/search_results/UnansweredQuestions/dataset_docs_public.json data/datasets/AnsweredQuestions/dataset_docs_public.json 10 2000
-	@echo "-----------------------------------------------------------------------------------------------------------------------------------------"
-	./moulinette evaluate_student_search_results data/output/search_results/UnansweredQuestions/dataset_code_public.json data/datasets/AnsweredQuestions/dataset_code_public.json 10 2000
-
+	uv run python -m src run_full_pipeline
 debug:
 	uv run python3 -m pdb main.py
 

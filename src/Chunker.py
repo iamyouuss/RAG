@@ -1,6 +1,9 @@
 from .models import MinimalSource
 from .Indexer import Indexer
 
+CODE_SECTIONS = ["\n\n", "\ndef ", "class ", "\n"]
+MD_SECTIONS = ["\n#", "\n##", "\n###", "\n\n", ". ", "\n", " "]
+
 
 class Chunker():
     def __init__(self, chunk_size: int, indexer: Indexer) -> None:
@@ -20,16 +23,25 @@ class Chunker():
         self.indexer.index_source(chunked_content, chunk_nb)
 
     def code_chunking(self, file_path: str, content: str, length: int) -> None:
-        for i in range(0, length, self.chunk_size):
-            end = min(i + self.chunk_size, length)
-            chunked_content = content[i:end]
-            self.add_source(file_path, chunked_content, i, end)
+        start = 0
+        while start < length:
+            end = min(start + self.chunk_size, length)
+            chunked_content = content[start:end]
+            chunk_len = len(chunked_content)
+            if not any(CODE_SECTIONS) in chunked_content[chunk_len // 2:]:
+                self.add_source(file_path, chunked_content, start, end)
+                start = end
+            else:
+                for sep in CODE_SECTIONS:
+                    if sep in chunked_content[chunk_len // 2:]:
+                        final_chunk = chunked_content.split(sep)[0]
+                        end = start + len(final_chunk) - 1
+                        self.add_source(file_path, final_chunk, start, end)
+                        start = end
+                        break
 
     def text_chunking(self, file_path: str, content: str, length: int) -> None:
-        for i in range(0, length, self.chunk_size):
-            end = min(i + self.chunk_size, length)
-            chunked_content = content[i:end]
-            self.add_source(file_path, chunked_content, i, end)
+        ...
 
     def chunk_file(self, file_path: str) -> None:
         try:
