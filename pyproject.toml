@@ -9,7 +9,8 @@ dependencies = [
     "fire",
     "pydantic",
     "transformers",
-    "torch"
+    "torch",
+    "chonkie[all]"
 ]
 
 [[tool.uv.index]]

@@ -1,5 +1,6 @@
 from .models import MinimalSource
 from .Indexer import Indexer
+from chonkie import CodeChunker
 
 CODE_SECTIONS = ["\n\n", "\ndef ", "class ", "\n"]
 MD_SECTIONS = ["\n#", "\n##", "\n###", "\n\n", ". ", "\n", " "]
@@ -8,7 +9,7 @@ MD_SECTIONS = ["\n#", "\n##", "\n###", "\n\n", ". ", "\n", " "]
 class Chunker():
     def __init__(self, chunk_size: int, indexer: Indexer) -> None:
         self.counter: int = 1
-        self.chunk_size: int = chunk_size
+        self.chunk_size: int = chunk_size - 30
         self.sources: dict[str, MinimalSource] = {}
         self.indexer = indexer
 
@@ -23,25 +24,47 @@ class Chunker():
         self.indexer.index_source(chunked_content, chunk_nb)
 
     def code_chunking(self, file_path: str, content: str, length: int) -> None:
-        start = 0
-        while start < length:
-            end = min(start + self.chunk_size, length)
-            chunked_content = content[start:end]
-            chunk_len = len(chunked_content)
-            if not any(CODE_SECTIONS) in chunked_content[chunk_len // 2:]:
-                self.add_source(file_path, chunked_content, start, end)
-                start = end
-            else:
-                for sep in CODE_SECTIONS:
-                    if sep in chunked_content[chunk_len // 2:]:
-                        final_chunk = chunked_content.split(sep)[0]
-                        end = start + len(final_chunk) - 1
-                        self.add_source(file_path, final_chunk, start, end)
-                        start = end
-                        break
+        chonker = CodeChunker(language="python",
+                              tokenizer="character",
+                              chunk_size=self.chunk_size)
+        chunks = chonker(content)
+        for chunk in chunks:
+            self.add_source(
+                file_path,
+                chunk.text,
+                chunk.start_index,
+                chunk.end_index
+            )
 
     def text_chunking(self, file_path: str, content: str, length: int) -> None:
-        ...
+        start = 0
+        overlap = min(200, self.chunk_size // 4)
+
+        while start < length:
+            end = min(start + self.chunk_size, length)
+
+            if end == length:
+                self.add_source(file_path, content[start:end], start, end)
+                break
+
+            split_point = -1
+            min_split = start + (self.chunk_size // 2)
+
+            for sep in MD_SECTIONS:
+                pos = content.rfind(sep, min_split, end)
+                if pos != -1:
+                    if sep.startswith("\n#"):
+                        split_point = pos + 1
+                    else:
+                        split_point = pos + len(sep)
+                    break
+
+            if split_point == -1:
+                split_point = end
+
+            self.add_source(file_path, content[start:split_point],
+                            start, split_point)
+            start = max(split_point - overlap, start + 1)
 
     def chunk_file(self, file_path: str) -> None:
         try:

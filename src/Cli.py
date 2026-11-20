@@ -16,8 +16,8 @@ from tqdm import tqdm
 
 RAW_DIR = "data/raw"
 PROCESSED_DIR = "data/processed"
-SSR = "data/output/search_results"
-SSRA = "data/output/search_results_and_answer"
+SSR = "data/output/search_results/UnansweredQuestions"
+SSRA = "data/output/search_results_and_answer/AnsweredQuestions"
 UQST = "data/datasets/UnansweredQuestions"
 AQST = "data/datasets/AnsweredQuestions"
 DOCS = "dataset_docs_public.json"
@@ -260,7 +260,7 @@ class CLI():
         print("[Docs]")
         results_docs = subprocess.run([
             "./moulinette", "evaluate_student_search_results",
-            f"{SSR}/UnansweredQuestions/{DOCS}", f"{AQST}/{DOCS}",
+            f"{SSR}/{DOCS}", f"{AQST}/{DOCS}",
             "--k", "10",
             "--max_context_length", "2000"
         ], capture_output=True, text=True)
@@ -269,7 +269,7 @@ class CLI():
         print("[Code]")
         results_code = subprocess.run([
             "./moulinette", "evaluate_student_search_results",
-            f"{SSR}/UnansweredQuestions/{CODE}", f"{AQST}/{CODE}",
+            f"{SSR}/{CODE}", f"{AQST}/{CODE}",
             "--k", "10",
             "--max_context_length", "2000"
         ], capture_output=True, text=True)
