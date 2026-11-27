@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from pydantic import BaseModel, Field
 import uuid
 from typing import List
@@ -49,6 +51,24 @@ class StudentSearchResults(BaseModel):
 class StudentSearchResultsAndAnswer(BaseModel):
     search_results: List[MinimalAnswer]
     k: int
+
+
+class Paths:
+    DATA = Path("data")
+    RAW = DATA / "raw"
+    PROCESSED = DATA / "processed"
+
+    DATASETS = DATA / "datasets"
+    UNANSWERED = DATASETS / "UnansweredQuestions"
+    ANSWERED = DATASETS / "AnsweredQuestions"
+
+    OUTPUT = DATA / "output"
+    SEARCH_RESULTS = OUTPUT / "search_results" / "UnansweredQuestions"
+    SEARCH_RESULTS_AND_ANSWERS = (
+        OUTPUT / "search_results_and_answer" / "UnansweredQuestions")
+
+    DOCS_FILE = "dataset_docs_public.json"
+    CODE_FILE = "dataset_code_public.json"
 
 
 class Colors():

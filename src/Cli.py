@@ -6,22 +6,13 @@ from .Chunker import Chunker
 from .Retriever import Retriever
 from .Generator import Generator
 from .models import (AnsweredQuestion, MinimalAnswer, MinimalSearchResults,
-                     MinimalSource, RagDataset, StudentSearchResults,
+                     MinimalSource, Paths, RagDataset, StudentSearchResults,
                      StudentSearchResultsAndAnswer, Colors as c)
 from pathlib import Path
 from pydantic import ValidationError
 import os
 import json
 from tqdm import tqdm
-
-RAW_DIR = "data/raw"
-PROCESSED_DIR = "data/processed"
-SSR = "data/output/search_results/UnansweredQuestions"
-SSRA = "data/output/search_results_and_answer/AnsweredQuestions"
-UQST = "data/datasets/UnansweredQuestions"
-AQST = "data/datasets/AnsweredQuestions"
-DOCS = "dataset_docs_public.json"
-CODE = "dataset_code_public.json"
 
 
 class CLI():
@@ -45,8 +36,8 @@ class CLI():
                     file_path = os.path.join(root, file)
                     self.files_path.append(file_path)
 
-    def index(self, max_chunk_size: int = 2000, raw_dir: str = RAW_DIR,
-              processed_dir: str = PROCESSED_DIR) -> None:
+    def index(self, max_chunk_size: int = 2000, raw_dir: str | Path = Paths.RAW,
+              processed_dir: str | Path = Paths.PROCESSED) -> None:
         if not os.path.exists(raw_dir):
             print("Error: Raw data directory not found")
             return
@@ -62,11 +53,11 @@ class CLI():
         for file_path in tqdm(self.files_path,
                               desc="Indexing raw data", unit="file"):
             chunker.chunk_file(file_path)
-        print(f"Indexed data and saved under '{PROCESSED_DIR}'")
+        print(f"Indexed data and saved under '{processed_dir}'")
 
         try:
-            os.makedirs(PROCESSED_DIR, exist_ok=True)
-            processed_dir = Path(PROCESSED_DIR)
+            os.makedirs(processed_dir, exist_ok=True)
+            processed_dir = Path(processed_dir)
             path_to_sources = processed_dir / "sources.json"
             path_to_index = processed_dir / "index.json"
 
@@ -80,7 +71,7 @@ class CLI():
             print(f"Error occurred while saving index and sources: {e}")
 
     def search(self, query: str, k: int = 10,
-               processed_dir: str = PROCESSED_DIR) -> None:
+               processed_dir: str | Path = Paths.PROCESSED) -> None:
         retriever = self.init_retriever(processed_dir)
         if retriever is None:
             return
@@ -89,8 +80,9 @@ class CLI():
             print(f"{source.file_path} [{source.first_character_index}:"
                   f"{source.last_character_index}]")
 
-    def search_dataset(self, dataset_path: str, k: int = 10, save_directory:
-                       str = SSR, processed_dir: str = PROCESSED_DIR) -> None:
+    def search_dataset(self, dataset_path: str, k: int = 10,
+                       save_directory: str | Path = Paths.SEARCH_RESULTS,
+                       processed_dir: str | Path = Paths.PROCESSED) -> None:
         try:
             with open(dataset_path, "r", encoding="utf-8") as f:
                 questions = json.load(f)
@@ -100,6 +92,9 @@ class CLI():
             return
         except ValidationError as e:
             print(f"Error occurred while loading dataset: {e}")
+            return
+        except json.JSONDecodeError:
+            print("Error: wrong json format provided")
             return
 
         retriever = self.init_retriever(processed_dir)
@@ -119,7 +114,7 @@ class CLI():
             print(f"Error occurred while saving search results: {e}")
 
     def answer(self, query: str, k: int = 10,
-               processed_dir: str = PROCESSED_DIR) -> None:
+               processed_dir: str | Path = Paths.PROCESSED) -> None:
         retriever = self.init_retriever(processed_dir)
         if retriever is None:
             return
@@ -139,7 +134,8 @@ class CLI():
                   f"{source.last_character_index}]")
 
     def answer_dataset(self, student_search_results_path: str,
-                       save_directory: str = SSRA) -> None:
+                       save_directory: str | Path = Paths.SEARCH_RESULTS_AND_ANSWERS
+                       ) -> None:
         try:
             with open(student_search_results_path, 'r', encoding="utf-8") as f:
                 results = json.load(f)
@@ -149,6 +145,9 @@ class CLI():
             return
         except ValidationError as e:
             print(f"Error occurred while loading search results: {e}")
+            return
+        except json.JSONDecodeError:
+            print("Error: wrong json format provided")
             return
 
         generator = Generator()
@@ -203,7 +202,9 @@ class CLI():
         except ValidationError:
             print("Error: wrong data format provided")
             return
-
+        except json.JSONDecodeError:
+            print("Error: wrong json format provided")
+            return
         try:
             with open(dataset_path, "r", encoding="utf-8") as f:
                 content = json.load(f)
@@ -214,6 +215,9 @@ class CLI():
         except ValidationError:
             print("Error: wrong data format provided")
             return
+        except json.JSONDecodeError:
+            print("Error: wrong json format provided")
+            return
 
         total_qst = len(search_results.search_results)
         recall = self.get_recall(search_results, rag)
@@ -221,7 +225,7 @@ class CLI():
         if total_qst > 0:
             print(f"Evaluation results for {total_qst} questions")
             print("====================================")
-            print(f"Recall@{search_results.k}: {recall:.2f} ({recall * 100}%)")
+            print(f"Recall@{search_results.k}: {recall:.2f} ({recall * 100:.2f}%)")
         else:
             print("No valid questions found to evaluate.")
 
@@ -237,43 +241,35 @@ class CLI():
         self.index()
         print()
 
+        datasets = {"Docs": Paths.DOCS_FILE, "Code": Paths.CODE_FILE}
+
         print(f"{c.blue}[2/4] RETRIEVING SOURCES{c.reset}")
-        print("> Processing Docs dataset...")
-        self.search_dataset(dataset_path=f"{UQST}/{DOCS}")
-        print("> Processing Code dataset...")
-        self.search_dataset(dataset_path=f"{UQST}/{CODE}")
-        print()
+        for label, filename in datasets.items():
+            print(f"> Processing {label} dataset...")
+            self.search_dataset(dataset_path=Paths.UNANSWERED / filename)
+            print()
 
         print(f"{c.blue}[3/4] INTERNAL EVALUATION{c.reset}")
-        print("[Docs]")
-        self.evaluate(student_search_results_path=f"{SSR}/{DOCS}",
-                      dataset_path=f"{AQST}/{DOCS}")
-        print()
-        print("[Code]")
-
-        self.evaluate(student_search_results_path=f"{SSR}/{CODE}",
-                      dataset_path=f"{AQST}/{CODE}")
-        print()
+        for label, filename in datasets.items():
+            print(f"[{label}]")
+            self.evaluate(
+                student_search_results_path=Paths.SEARCH_RESULTS / filename,
+                dataset_path=Paths.ANSWERED / filename
+                )
+            print()
 
         print(f"{c.blue}[4/4] OFFICIAL MOULINETTE EVALUATION{c.reset}")
+        for label, filename in datasets.items():
+            print(f"[{label}]")
+            results_docs = subprocess.run([
+                "./moulinette", "evaluate_student_search_results",
+                Paths.SEARCH_RESULTS / filename,
+                Paths.ANSWERED / filename,
+                "--k", "10",
+                "--max_context_length", "2000"
+            ], capture_output=True, text=True)
+            print(results_docs.stdout)
 
-        print("[Docs]")
-        results_docs = subprocess.run([
-            "./moulinette", "evaluate_student_search_results",
-            f"{SSR}/{DOCS}", f"{AQST}/{DOCS}",
-            "--k", "10",
-            "--max_context_length", "2000"
-        ], capture_output=True, text=True)
-        print(results_docs.stdout)
-
-        print("[Code]")
-        results_code = subprocess.run([
-            "./moulinette", "evaluate_student_search_results",
-            f"{SSR}/{CODE}", f"{AQST}/{CODE}",
-            "--k", "10",
-            "--max_context_length", "2000"
-        ], capture_output=True, text=True)
-        print(results_code.stdout)
         print("=" * width)
         print(f"{c.green}"
               + " PIPELINE COMPLETED ".center(width, "=")
