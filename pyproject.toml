@@ -10,7 +10,8 @@ dependencies = [
     "pydantic",
     "transformers",
     "torch",
-    "chonkie[all]"
+    "chonkie[all]",
+    "tqdm"
 ]
 
 [[tool.uv.index]]
@@ -20,3 +21,14 @@ explicit = true
 
 [tool.uv.sources]
 torch = { index = "pytorch-cpu" }
+
+[[tool.mypy.overrides]]
+module = ["fire", "fire.*", "chonkie", "chonkie.*", "transformers", "transformers.*"]
+ignore_missing_imports = true
+
+[dependency-groups]
+dev = [
+    "flake8>=7.4.1",
+    "mypy>=2.4.1",
+    "types-tqdm>=4.70.0.20261201",
+]

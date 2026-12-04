@@ -1,3 +1,5 @@
+from typing import Any
+
 from src.models import (MinimalAnswer, MinimalSource, StudentSearchResults,
                         MinimalSearchResults, StudentSearchResultsAndAnswer)
 from transformers import pipeline
@@ -7,13 +9,31 @@ MODEL_NAME = "Qwen/Qwen3-0.6B"
 
 
 class Generator():
+    """Generate answers from retrieved source chunks using a text-generation
+        model.
+    """
+
     def __init__(self, model_name: str = MODEL_NAME) -> None:
+        """Initialize the text-generation pipeline.
+
+        Args:
+            model_name: Hugging Face model name used for answer generation.
+        """
         self.pipe = pipeline(
             "text-generation",
             model=model_name
         )
 
     def retrieve_chunk(self, source: MinimalSource) -> str:
+        """Read the exact character range represented by a source.
+
+        Args:
+            source: Source metadata containing the file path and character
+            range.
+
+        Returns:
+            The text content extracted from the source file.
+        """
         start = source.first_character_index
         end = source.last_character_index
         with open(source.file_path, "r", encoding="utf-8") as f:
@@ -22,6 +42,16 @@ class Generator():
 
     def build_context(self, question: str, sources: list[MinimalSource]
                       ) -> list[dict[str, str]]:
+        """Build a chat prompt containing sources and a strict user
+        instruction.
+
+        Args:
+            question: Question to answer.
+            sources: Source chunks used as answer context.
+
+        Returns:
+            A list of system and user chat messages.
+        """
         context = "\n".join([self.retrieve_chunk(s) for s in sources])
         return [
             {
@@ -41,7 +71,15 @@ class Generator():
             }
         ]
 
-    def generate(self, prompt: list[dict[str, str]]) -> str:
+    def generate(self, prompt: list[dict[str, str]]) -> Any:
+        """Generate an answer for a chat prompt and remove reasoning text.
+
+        Args:
+            prompt: Chat messages used as model input.
+
+        Returns:
+            The generated answer text.
+        """
         output = self.pipe(prompt, max_new_tokens=400)
         text = output[0]["generated_text"][-1]["content"]
         if "</think>" in text:
@@ -50,6 +88,14 @@ class Generator():
 
     def single_answer(self, search_results: MinimalSearchResults
                       ) -> MinimalAnswer:
+        """Generate one answer from a set of search results.
+
+        Args:
+            search_results: Retrieved sources and question metadata.
+
+        Returns:
+            The answer together with question and source metadata.
+        """
         prompt = self.build_context(search_results.question,
                                     search_results.retrieved_sources[:3])
         answer = self.generate(prompt)
@@ -62,6 +108,14 @@ class Generator():
 
     def dataset_answer(self, student_search_results: StudentSearchResults
                        ) -> StudentSearchResultsAndAnswer:
+        """Generate answers for every question in search results.
+
+        Args:
+            student_search_results: Search results for all dataset questions.
+
+        Returns:
+            Search results enriched with generated answers.
+        """
         ssra = StudentSearchResultsAndAnswer(search_results=[],
                                              k=student_search_results.k)
         for search_result in tqdm(student_search_results.search_results,

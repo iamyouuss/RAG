@@ -3,6 +3,7 @@ import fire
 
 
 def main() -> None:
+    """Launch the RAG command-line interface with Fire."""
     try:
         fire.Fire(CLI)
     except Exception as e:

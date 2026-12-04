@@ -21,15 +21,32 @@ ENGLISH_STOP_WORDS = {
 
 
 class Indexer():
+    """Build an inverted index from source text chunks."""
+
     def __init__(self) -> None:
+        """Initialize an empty inverted index."""
         self.index: defaultdict[
             str, defaultdict[str, int]] = defaultdict(lambda: defaultdict(int))
 
     def clean_content(self, content: str) -> list[str]:
+        """Normalize content and remove English stop words.
+
+        Args:
+            content: Text content to tokenize and clean.
+
+        Returns:
+            A list of normalized words that are not stop words.
+        """
         tokens = TOKEN_PATTERN.findall(content.lower())
         return [word for word in tokens if word not in ENGLISH_STOP_WORDS]
 
     def index_source(self, content: str, chunk_nb: str) -> None:
+        """Add a chunk's word frequencies to the inverted index.
+
+        Args:
+            content: Text content of the source chunk.
+            chunk_nb: Identifier assigned to the source chunk.
+        """
         words_list = self.clean_content(content)
         for word in words_list:
             self.index[word][chunk_nb] += 1

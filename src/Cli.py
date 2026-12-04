@@ -1,13 +1,11 @@
-import subprocess
 import uuid
-
 from .Indexer import Indexer
 from .Chunker import Chunker
 from .Retriever import Retriever
 from .Generator import Generator
 from .models import (AnsweredQuestion, MinimalAnswer, MinimalSearchResults,
                      MinimalSource, Paths, RagDataset, StudentSearchResults,
-                     StudentSearchResultsAndAnswer, Colors as c)
+                     StudentSearchResultsAndAnswer)
 from pathlib import Path
 from pydantic import ValidationError
 import os
@@ -16,19 +14,36 @@ from tqdm import tqdm
 
 
 class CLI():
+    """Provide operations for indexing, retrieval, generation, and evaluation.
+    """
+
     def __init__(self) -> None:
+        """Initialize a CLI instance."""
         self.files_path: list[str]
 
-    def init_retriever(self, processed_dir: str) -> Retriever | None:
+    def init_retriever(self, processed_dir: str | Path) -> Retriever | None:
+        """Initialize a retriever from processed data.
+
+        Args:
+            processed_dir: Directory containing processed index and sources.
+
+        Returns:
+            An initialized retriever, or None when processed data is missing.
+        """
         try:
-            retriever = Retriever(Path(processed_dir))
+            retriever = Retriever(processed_dir)
             return retriever
         except FileNotFoundError:
             print("Cannot accessed processed data for retrieving. "
                   "Did you launched 'index' command ?")
             return None
 
-    def process_data(self, path_to_raw: str) -> None:
+    def process_data(self, path_to_raw: str | Path) -> None:
+        """Discover supported source files under a raw-data directory.
+
+        Args:
+            path_to_raw: Directory containing raw source files.
+        """
         self.files_path = []
         for root, _, files in os.walk(path_to_raw):
             for file in files:
@@ -36,8 +51,17 @@ class CLI():
                     file_path = os.path.join(root, file)
                     self.files_path.append(file_path)
 
-    def index(self, max_chunk_size: int = 2000, raw_dir: str | Path = Paths.RAW,
+    def index(self, max_chunk_size: int = 2000,
+              raw_dir: str | Path = Paths.RAW,
               processed_dir: str | Path = Paths.PROCESSED) -> None:
+        """Chunk raw files and save the generated index and source metadata.
+
+        Args:
+            max_chunk_size: Maximum character count for a generated chunk.
+            raw_dir: Directory containing raw source files.
+            processed_dir: Directory where index and source JSON files are
+            saved.
+        """
         if not os.path.exists(raw_dir):
             print("Error: Raw data directory not found")
             return
@@ -72,6 +96,13 @@ class CLI():
 
     def search(self, query: str, k: int = 10,
                processed_dir: str | Path = Paths.PROCESSED) -> None:
+        """Search one query and print the matching source locations.
+
+        Args:
+            query: Search query text.
+            k: Maximum number of sources to retrieve.
+            processed_dir: Directory containing processed retrieval data.
+        """
         retriever = self.init_retriever(processed_dir)
         if retriever is None:
             return
@@ -80,9 +111,17 @@ class CLI():
             print(f"{source.file_path} [{source.first_character_index}:"
                   f"{source.last_character_index}]")
 
-    def search_dataset(self, dataset_path: str, k: int = 10,
+    def search_dataset(self, dataset_path: str | Path, k: int = 10,
                        save_directory: str | Path = Paths.SEARCH_RESULTS,
                        processed_dir: str | Path = Paths.PROCESSED) -> None:
+        """Retrieve sources for a question dataset and save the results.
+
+        Args:
+            dataset_path: Path to the JSON question dataset.
+            k: Maximum number of sources to retrieve per question.
+            save_directory: Directory where search results are saved.
+            processed_dir: Directory containing processed retrieval data.
+        """
         try:
             with open(dataset_path, "r", encoding="utf-8") as f:
                 questions = json.load(f)
@@ -115,6 +154,13 @@ class CLI():
 
     def answer(self, query: str, k: int = 10,
                processed_dir: str | Path = Paths.PROCESSED) -> None:
+        """Retrieve sources and generate a model answer for one query.
+
+        Args:
+            query: Question to answer.
+            k: Maximum number of sources to retrieve.
+            processed_dir: Directory containing processed retrieval data.
+        """
         retriever = self.init_retriever(processed_dir)
         if retriever is None:
             return
@@ -133,9 +179,15 @@ class CLI():
             print(f"{source.file_path} [{source.first_character_index}:"
                   f"{source.last_character_index}]")
 
-    def answer_dataset(self, student_search_results_path: str,
-                       save_directory: str | Path = Paths.SEARCH_RESULTS_AND_ANSWERS
+    def answer_dataset(self, student_search_results_path: str, save_directory:
+                       str | Path = Paths.SEARCH_RESULTS_AND_ANSWERS
                        ) -> None:
+        """Generate answers for a saved search-results dataset.
+
+        Args:
+            student_search_results_path: Path to the JSON search-results file.
+            save_directory: Directory where answer results are saved.
+        """
         try:
             with open(student_search_results_path, 'r', encoding="utf-8") as f:
                 results = json.load(f)
@@ -163,12 +215,33 @@ class CLI():
 
     def calculate_iou(self, start1: int, end1: int, start2: int, end2: int
                       ) -> float:
+        """Calculate the intersection-over-union of two character ranges.
+
+        Args:
+            start1: Starting character index of the first range.
+            end1: Ending character index of the first range.
+            start2: Starting character index of the second range.
+            end2: Ending character index of the second range.
+
+        Returns:
+            The range intersection divided by its union, or zero for no
+            overlap.
+        """
         intersection = max(0, min(end1, end2) - max(start1, start2))
         union = max(end1, end2) - min(start1, start2)
         return intersection / union if union > 0 else 0.0
 
     def get_recall(self, search_results: StudentSearchResults, rag: RagDataset
                    ) -> float:
+        """Calculate recall from retrieved and expected dataset sources.
+
+        Args:
+            search_results: Search results produced for the dataset.
+            rag: Dataset containing expected answered sources.
+
+        Returns:
+            The proportion of questions with an overlapping retrieved source.
+        """
         qst_dict = {qst.question_id: qst for qst in rag.rag_questions}
         found = 0
         total_qst = len(search_results.search_results)
@@ -190,8 +263,15 @@ class CLI():
                         break
         return (found / total_qst)
 
-    def evaluate(self, student_search_results_path: str, dataset_path: str
+    def evaluate(self, student_search_results_path: str | Path,
+                 dataset_path: str | Path
                  ) -> None:
+        """Evaluate retrieval results against an answered dataset.
+
+        Args:
+            student_search_results_path: Path to the saved search-results JSON.
+            dataset_path: Path to the RAG dataset JSON.
+        """
         try:
             with open(student_search_results_path, "r", encoding="utf-8") as f:
                 content = json.load(f)
@@ -225,53 +305,7 @@ class CLI():
         if total_qst > 0:
             print(f"Evaluation results for {total_qst} questions")
             print("====================================")
-            print(f"Recall@{search_results.k}: {recall:.2f} ({recall * 100:.2f}%)")
+            print(f"Recall@{search_results.k}: "
+                  f"{recall:.2f} ({recall * 100:.2f}%)")
         else:
             print("No valid questions found to evaluate.")
-
-    def run_full_pipeline(self) -> None:
-        width = 70
-        print("=" * width)
-        print(f"{c.yellow}"
-              + " VLLM RAG PIPELINE - FULL EXECUTION ".center(width, "=")
-              + f"{c.reset}")
-        print("=" * width + "\n")
-
-        print(f"{c.blue}[1/4] INDEXING RAW DATA{c.reset}")
-        self.index()
-        print()
-
-        datasets = {"Docs": Paths.DOCS_FILE, "Code": Paths.CODE_FILE}
-
-        print(f"{c.blue}[2/4] RETRIEVING SOURCES{c.reset}")
-        for label, filename in datasets.items():
-            print(f"> Processing {label} dataset...")
-            self.search_dataset(dataset_path=Paths.UNANSWERED / filename)
-            print()
-
-        print(f"{c.blue}[3/4] INTERNAL EVALUATION{c.reset}")
-        for label, filename in datasets.items():
-            print(f"[{label}]")
-            self.evaluate(
-                student_search_results_path=Paths.SEARCH_RESULTS / filename,
-                dataset_path=Paths.ANSWERED / filename
-                )
-            print()
-
-        print(f"{c.blue}[4/4] OFFICIAL MOULINETTE EVALUATION{c.reset}")
-        for label, filename in datasets.items():
-            print(f"[{label}]")
-            results_docs = subprocess.run([
-                "./moulinette", "evaluate_student_search_results",
-                Paths.SEARCH_RESULTS / filename,
-                Paths.ANSWERED / filename,
-                "--k", "10",
-                "--max_context_length", "2000"
-            ], capture_output=True, text=True)
-            print(results_docs.stdout)
-
-        print("=" * width)
-        print(f"{c.green}"
-              + " PIPELINE COMPLETED ".center(width, "=")
-              + f"{c.reset}")
-        print("=" * width)

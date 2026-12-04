@@ -5,7 +5,19 @@ from pathlib import Path
 
 
 class Chunker():
+    """Split source files into indexed, overlapping text chunks.
+
+    Args:
+        max_chunk_size: Maximum size allowed for each output chunk.
+        indexer: Indexer used to add chunk text to the search index.
+    """
     def __init__(self, max_chunk_size: int, indexer: Indexer) -> None:
+        """Initialize the chunkers, overlap refinery, and source tracking.
+
+        Args:
+            max_chunk_size: Maximum size allowed for each output chunk.
+            indexer: Indexer used to register chunk text.
+        """
         self.counter: int = 1
         self.max_chunk_size: int = max_chunk_size
         self.overlap: int = min(200, self.max_chunk_size // 4)
@@ -25,17 +37,23 @@ class Chunker():
             chunk_size=self.chunk_size
         )
 
-        self.overlap_refinery: OverlapRefinery | None = None
-        if self.overlap > 0:
-            self.overlap_refinery: OverlapRefinery = OverlapRefinery(
+        self.overlap_refinery: OverlapRefinery | None = OverlapRefinery(
                     tokenizer="character",
                     context_size=self.overlap,
                     method="suffix",
                     merge=True
-            )
+            ) if self.overlap > 0 else None
 
     def add_source(self, file_path: str, chunked_content: str,
                    start: int, end: int) -> None:
+        """Register a chunk and add its content to the search index.
+
+        Args:
+            file_path: Path of the source file containing the chunk.
+            chunked_content: Text contained in the chunk.
+            start: Zero-based starting character index in the source file.
+            end: Zero-based ending character index in the source file.
+        """
         chunk = MinimalSource(
             file_path=file_path,
             first_character_index=start,
@@ -47,8 +65,15 @@ class Chunker():
         self.indexer.index_source(chunked_content, chunk_nb)
 
     def chunking(self, file_path: str, content: str, code: bool) -> None:
+        """Chunk text or code content and register the resulting sources.
+
+        Args:
+            file_path: Path of the source file being chunked.
+            content: Complete text content of the source file.
+            code: Whether to use the code chunker instead of the text chunker.
+        """
         if code:
-            chunks = self.code_chunker(content)
+            chunks = self.code_chunker.chunk(content)
         else:
             chunks = self.text_chunker.chunk(content)
 
@@ -82,6 +107,11 @@ class Chunker():
             )
 
     def chunk_file(self, file_path: str) -> None:
+        """Read a supported file and split it into indexed chunks.
+
+        Args:
+            file_path: Path of the source file to read and chunk.
+        """
         try:
             with open(file_path, 'r', encoding='utf-8', errors='ignore') as f:
                 content = f.read()
