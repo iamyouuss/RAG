@@ -7,7 +7,6 @@ moulinette*.zip
 .venv/
 venv/
 env/
-uv.lock
 
 __pycache__/
 *.py[cod]
@@ -15,5 +14,4 @@ __pycache__/
 .mypy_cache/
 .pytest_cache/
 .coverage
-test.txt
-sources.json   
+.flake8

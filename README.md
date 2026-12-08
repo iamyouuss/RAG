@@ -1,4 +1,4 @@
-*This project has been created as part of the 42 curriculum by <login>.*
+*This project has been created as part of the 42 curriculum by yghergho.*
 
 # RAG against the machine
 
@@ -29,13 +29,14 @@ You can also use the provided `Makefile` rules:
 | Command | Description |
 | :--- | :--- |
 | `make install` | Install project dependencies via `uv sync` |
-| `make run` | Run the main CLI entry point |
-| `make debug` | Run the main script with Python's `pdb` debugger |
-| `make clean` | Remove temporary caches (`__pycache__`, `.mypy_cache`, etc.) |
-| `make lint` | Run `flake8` and `mypy` with mandatory flags |
-| `make lint-strict` | Run `flake8` and `mypy --strict` |
-| `make eval` | Run the full retrieval evaluation flow (`index` → `search_dataset` → `evaluate` → `moulinette`) |
-| `make eval-answers` | Generate answers for the public datasets (`answer_dataset`) |
+| `make run` | Run the full pipeline: `index` → `search_dataset` → `moulinette` (if present at `./moulinette`) → `answer_dataset`, on both public datasets |
+| `make debug` | Run the CLI under Python's `pdb` debugger (`python -m pdb -m src`) |
+| `make clean` | Remove temporary caches (`__pycache__`, `.mypy_cache`) |
+| `make fclean` | `clean` + remove generated data (`data/processed`, `data/output`) |
+| `make lint` | Run `flake8 .` and `mypy .` with the mandatory flags |
+| `make lint-strict` | Run `flake8 .` and `mypy . --strict` |
+
+`flake8` and `mypy` only check the project sources: the vLLM corpus (`data/`) and the virtual environment (`.venv/`) are excluded in `.flake8` and `pyproject.toml`.
 
 ### Full Evaluation Pipeline Commands
 
@@ -89,7 +90,7 @@ Run the provided `moulinette` binary (pass the student results first, the ground
 ```
 
 #### 4. Internal Evaluation (Self-Testing)
-Compute local `Recall@k` without calling `moulinette`:
+Compute `Recall@1/3/5/10` locally, with the same definition as `moulinette` (share of the expected sources of each question found in the top-k results, same file and IoU ≥ 0.05, averaged over questions). It never calls `moulinette`:
 
 ```bash
 uv run python -m src evaluate \
@@ -161,7 +162,8 @@ data/output/ (StudentSearchResults & StudentSearchResultsAndAnswer JSON)
 ```
 
 * **`src/models.py`**: Pydantic v2 data models (`MinimalSource`, `UnansweredQuestion`, `AnsweredQuestion`, `RagDataset`, `MinimalSearchResults`, `MinimalAnswer`, `StudentSearchResults`, `StudentSearchResultsAndAnswer`) and centralized `Paths` configuration.
-* **`src/Cli.py` & `src/__main__.py`**: Python Fire CLI exposing `index`, `search`, `search_dataset`, `answer`, `answer_dataset`, and `evaluate`, with `tqdm` progress bars and graceful error handling for edge cases (empty queries, `k=0`, missing files, malformed JSON).
+* **`src/Cli.py` & `src/__main__.py`**: Python Fire CLI exposing `index`, `search`, `search_dataset`, `answer`, `answer_dataset`, and `evaluate`, with `tqdm` progress bars and graceful error handling for edge cases (empty or nonsensical queries, `k=0` or non-integer `k`, `max_chunk_size` outside `1..2000`, missing files, directories given as files, malformed JSON, JSON not matching the models, unwritable output directories, `Ctrl+C`). Every input and output path is a CLI argument.
+* **`src/Generator.py`**: loads `Qwen/Qwen3-0.6B` with `transformers`, builds the prompt from the retrieved spans (read back from the corpus files) and generates the answers.
 
 ---
 
@@ -177,30 +179,73 @@ Because Python code and Markdown documentation have different structures, `Chunk
 
 ## Retrieval Method
 
-Retrieval relies on a classic lexical scoring engine (**BM25**) persisted in `data/processed/`:
-* Each chunk is tokenized and indexed with term frequencies and document statistics, keeping exact character offsets (`first_character_index`, `last_character_index`) and exact relative `file_path` strings (`data/raw/vllm-0.10.1/...`).
-* At query time, `Retriever` scores candidate chunks against the query tokens and returns the top-$k$ `MinimalSource` objects in milliseconds, supporting both single-query and batch dataset retrieval.
+Retrieval relies on a classic lexical ranking function, **BM25 (Okapi)**, computed on an inverted index persisted in `data/processed/`:
+
+* **Indexing (`Indexer`)**: each chunk is lower-cased and split on `\w+` (so `load_lora_adapter`, `VLLM_RPC_TIMEOUT` or `--max-model-len` parts stay matchable as identifiers), English stop words are removed, and the term frequency of every remaining word is stored per chunk: `index[word][chunk_id] = tf`. `sources.json` maps each `chunk_id` to its `MinimalSource` (exact `file_path` and character offsets).
+* **Scoring (`Retriever`)**: the query goes through the same cleaning, then every chunk containing at least one query word is scored with
+
+  `score(chunk) = Σ_word IDF(word) · tf·(k1 + 1) / (tf + k1·(1 − b + b·len(chunk)/avg_len))`
+
+  with `IDF(word) = ln(1 + (N − df + 0.5) / (df + 0.5))`, `k1 = 1.5`, `b = 0.75`, `N` the number of chunks, `df` the number of chunks containing the word, and lengths measured in characters.
+* **Ranking**: chunks are sorted by score and the top-`k` `MinimalSource` objects are returned. Only chunks sharing a word with the query are scored, which keeps a query in the millisecond range.
+
+---
+
+## Answer Generation
+
+`Generator` turns the retrieved spans into an answer with `Qwen/Qwen3-0.6B`, on CPU:
+
+* **Context**: the top 3 sources are read back from the corpus files and put in the prompt with a label and their path (`[Source 1] data/raw/vllm-0.10.1/docs/features/lora.md`), so the model knows where each snippet comes from. The context is capped at **1200 tokens** (counted with the model tokenizer): beyond that, the small model gets lost and generation slows down.
+* **Prompt strategy**: the system prompt asks for 1 or 2 short plain-text sentences using only the sources, quoting identifiers exactly. The instruction is repeated after the question, because a 0.6B model tends to forget a system prompt placed before ~1000 tokens of context.
+* **No guessing**: if no source contains the answer, the model must reply a fixed sentence. Such a refusal is retried once with sources 4 to 6; if it still refuses, the answer becomes *"The retrieved sources do not contain this information."* rather than an invented one. Empty questions or questions without sources get a fixed answer without calling the model.
+* **Decoding**: thinking mode disabled (`enable_thinking=False`), greedy decoding (`do_sample=False`), `repetition_penalty=1.1`, at most 150 new tokens.
 
 ---
 
 ## Performance Analysis
 
+Measured on the public datasets with the provided `moulinette` (`--k 10 --max_context_length 2000`), on an Intel Core Ultra 7 265 (CPU only):
+
 | Metric | Target Requirement | Measured Result |
 | :--- | :--- | :--- |
-| **Indexing Time** | $\le$ 5 minutes | `> 2:00` |
-| **Retrieval Throughput** | $\le$ 90s for 200 questions | `> 00:20` |
-| **Docs Recall@5** | $\ge$ 80.0% | `89.0%` |
-| **Code Recall@5** | $\ge$ 50.0% | `56.6%` |
+| **Indexing Time** | $\le$ 5 minutes | **13 s** (1969 files, 14698 chunks) |
+| **Retrieval Throughput** | $\le$ 90s for 200 questions | **~5 s** for 199 questions (index loading included) |
+| **Docs Recall@5** | $\ge$ 80.0% | **89.0%** (R@1 67.0%, R@3 85.0%, R@10 92.0%) |
+| **Code Recall@5** | $\ge$ 50.0% | **56.6%** (R@1 38.4%, R@3 51.5%, R@10 66.7%) |
 
-* **Impact of Chunk Size & Overlap:** Keeping chunks under 2000 characters with a ~200-character suffix overlap prevents relevant answers from being split across boundaries while staying strictly compliant with `moulinette`'s `max_context_length`.
-* **Generation Quality (`Qwen/Qwen3-0.6B`):** Grounding answers in the top retrieved snippets yields concise, accurate responses for flags, endpoints, versions, and API usage. Disabling thinking mode (`enable_thinking=False`) and using deterministic decoding prevents truncated `<think>` blocks and reduces false `"I don't know."` responses.
+### Effect of the chunk size on recall@k
+
+| `--max_chunk_size` | Docs R@1 | Docs R@5 | Code R@1 | Code R@5 |
+| :--- | :--- | :--- | :--- | :--- |
+| 500 | 65.0% | 84.0% | 32.3% | **48.5%** (below threshold) |
+| 1000 | 63.0% | 86.0% | 34.3% | 56.6% |
+| 1500 | 63.0% | 89.0% | 34.3% | 57.6% |
+| 2000 (default) | 67.0% | 89.0% | 38.4% | 56.6% |
+
+Small chunks hurt recall: a 500-character chunk overlaps a smaller part of the reference span (lower IoU), and BM25 gets fewer words to match a paraphrased question. From 1500 characters on, recall is stable; 2000 gives the best Recall@1.
+
+### Answer generation
+
+| | Before optimisation | After |
+| :--- | :--- | :--- |
+| Time per question | ~17 s | **~5-6 s** (a full 100-question dataset in ~10 min) |
+| Answers containing a truncated `<think>` block (30-question sample) | 3 | 0 |
+| "I don't know" answers (same 30-question sample) | 4 | 0 |
+| Refusals although the context held the answer (35-question sample, final version) | - | 0 |
+
+When the right source is in the context, the answers are mostly correct or partially incomplete (missing items in a list). Most remaining wrong answers come from code questions whose right source was not retrieved: the 0.6B model then tends to copy a plausible value from a neighbouring chunk. Improving code retrieval is the main lever left.
 
 ---
 
 ## Design Decisions
 
 * **`chonkie` for Dual-Strategy Chunking:** Lightweight, fast on CPU, and natively exposes character-level `start_index` and `end_index` for both Tree-sitter AST code chunking and Markdown recursive chunking.
+* **BM25 over TF-IDF:** term-frequency saturation (`k1`) and length normalisation (`b`) avoid favouring long chunks that repeat a common word, which matters on code where identifiers are repeated many times.
+* **Exact identifiers kept in the index:** tokens are split on `\w+` without stemming, so a question quoting `enable_prompt_embeds` matches the chunk that defines it.
 * **Pydantic v2 Models:** Enforces strict schema validation between pipeline stages and ensures JSON outputs match the exact structure expected by `moulinette`.
+* **Generation one question at a time:** batching was measured slower on CPU (8.7 s/question with batch 1, 13.1 s with batch 4, 19.3 s with batch 8): padding adds work and every sequence of a batch waits for the longest answer.
+* **Half of the logical cores for PyTorch:** on a hybrid CPU (performance + efficiency cores), using every core was slower (8.7 s vs 6.4 s per question with 8 threads): fast cores wait for slow ones at every matrix product.
+* **Refusing rather than guessing:** grading values answers grounded in the sources; a fixed "not found" answer is better than a confident invented value.
 * **`pathlib.Path` & Centralized `Paths`:** Replaces ad-hoc string concatenation with clean path composition while keeping all CLI path arguments configurable (`str | Path`).
 * **Strict Static Typing & Linting:** Full type annotations verified with `mypy --strict` and `flake8`, with third-party untyped library overrides declared in `pyproject.toml`.
 
@@ -209,7 +254,9 @@ Retrieval relies on a classic lexical scoring engine (**BM25**) persisted in `da
 ## Challenges Faced
 
 * **Enforcing the 2000-Character Limit with Overlap:** Merging suffix overlap with `OverlapRefinery` initially risked pushing chunks above 2000 characters or desynchronizing `end_index` from `len(chunk.text)`. This was solved by reserving the overlap budget upfront (`max_chunk_size - overlap`), recalculating `end_idx` against the original file content, and adding a hard-cap fallback slicer.
-* **`Qwen3-0.6B` Reasoning Leaks:** By default, Qwen3 emits `<think>...</think>` reasoning traces that can hit `max_new_tokens` before producing a final answer. Disabling thinking mode in the chat template resolved truncated outputs and improved CPU latency.
+* **`Qwen3-0.6B` Reasoning Leaks:** By default, Qwen3 emits `<think>...</think>` reasoning traces that can hit `max_new_tokens` before producing a final answer, so a truncated reasoning was saved as the answer. Disabling thinking mode in the chat template resolved truncated outputs and cut generation time (17 s to 11 s per question, before the other optimisations).
+* **"I don't know" vs hallucinations:** allowing the model to say "I don't know" made it refuse even when the context held the answer; forbidding it made it invent answers when the context did not. The compromise is a strict refusal instruction, a retry with the next sources, then a fixed "not found" answer.
+* **Lint scope:** `flake8 .` and `mypy .` also scanned `.venv/` and the vLLM corpus in `data/raw/`; both are now excluded in the configuration so that the commands of the subject run as written.
 * **Strict `mypy` Compliance:** Resolving `str | Path` CLI signatures and `chonkie`'s overloaded `__call__` return types required using `.chunk()` explicitly and installing `mypy` and `types-tqdm` inside the `uv` virtual environment.
 
 ---
@@ -229,5 +276,7 @@ AI assistance was used during this project for:
 * Exploring and comparing Python chunking libraries (`chonkie`, `tree-sitter`, `langchain-text-splitters`).
 * Debugging edge cases in `Chunker.py` (character index alignment, overlap bounds) and `Cli.py` (`pathlib` refactoring, `mypy --strict` type errors).
 * Structuring the `Makefile` evaluation rules and drafting/reviewing the `README.md` documentation.
+* Optimising answer generation in `Generator.py` (disabling thinking mode, greedy decoding, prompt structure, token budget, thread count, refusal fallback), measuring each change on sample questions, and analysing the generated answers against the reference answers.
+* Hardening the CLI against degenerate inputs (input validation, JSON loading, recall computation aligned with `moulinette`).
 
 All architectural decisions, code integration, testing, and validation against `moulinette` were reviewed, understood, and verified manually.

@@ -13,22 +13,18 @@ DATASETS   := dataset_docs_public.json dataset_code_public.json
 MOULINETTE ?= ./moulinette
 
 install:
-	uv lock
 	uv sync
 
-run:
-	clear
-	uv run python -m src run_full_pipeline
 debug:
-	uv run python3 -m pdb main.py
+	uv run python -m pdb -m src
 
 lint:
-	uv run flake8 ./src
-	uv run mypy ./src --warn-return-any --warn-unused-ignores --ignore-missing-imports --disallow-untyped-defs --check-untyped-defs
+	uv run flake8 .
+	uv run mypy . --warn-return-any --warn-unused-ignores --ignore-missing-imports --disallow-untyped-defs --check-untyped-defs
 
 lint-strict:
-	uv run flake8 src/
-	uv run mypy --strict src/
+	uv run flake8 .
+	uv run mypy . --strict
 
 clean:
 	rm -rf .mypy_cache
@@ -37,10 +33,9 @@ clean:
 fclean: clean
 	rm -rf data/processed
 	rm -rf data/output
-	
-	rm -rf uv.lock
 
-full_pipeline:
+run:
+	@clear 2>/dev/null || true
 	@printf "======================================================================\n"
 	@printf "$(YELLOW)================ VLLM RAG PIPELINE - EVALUATION ======================$(RESET)\n"
 	@printf "======================================================================\n\n"
@@ -78,6 +73,5 @@ full_pipeline:
 	@printf "======================================================================\n"
 	@printf "$(GREEN)======================= PIPELINE COMPLETED ===========================$(RESET)\n"
 	@printf "======================================================================\n"
-	
-	
-.PHONY: install run debug lint lint-strict clean fclean run_pipeline
+
+.PHONY: install run debug lint lint-strict clean fclean
