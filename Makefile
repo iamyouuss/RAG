@@ -33,6 +33,7 @@ clean:
 fclean: clean
 	rm -rf data/processed
 	rm -rf data/output
+	rm -rf .venv
 
 run:
 	@clear 2>/dev/null || true

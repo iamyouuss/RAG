@@ -193,9 +193,9 @@ Retrieval relies on a classic lexical ranking function, **BM25 (Okapi)**, comput
 
 ## Answer Generation
 
-`Generator` turns the retrieved spans into an answer with `Qwen/Qwen3-0.6B`, on CPU:
+`Generator` turns the retrieved spans into an answer with `Qwen/Qwen3-0.6B`, on CPU, through a `transformers` text-generation `pipeline`:
 
-* **Context**: the top 3 sources are read back from the corpus files and put in the prompt with a label and their path (`[Source 1] data/raw/vllm-0.10.1/docs/features/lora.md`), so the model knows where each snippet comes from. The context is capped at **1200 tokens** (counted with the model tokenizer): beyond that, the small model gets lost and generation slows down.
+* **Context**: the top 3 sources are read back from the corpus files and put in the prompt with a label and their path (`[Source 1] data/raw/vllm-0.10.1/docs/features/lora.md`), so the model knows where each snippet comes from. The context is capped at **4500 characters** (about 1200 tokens): beyond that, the small model gets lost and generation slows down.
 * **Prompt strategy**: the system prompt asks for 1 or 2 short plain-text sentences using only the sources, quoting identifiers exactly. The instruction is repeated after the question, because a 0.6B model tends to forget a system prompt placed before ~1000 tokens of context.
 * **No guessing**: if no source contains the answer, the model must reply a fixed sentence. Such a refusal is retried once with sources 4 to 6; if it still refuses, the answer becomes *"The retrieved sources do not contain this information."* rather than an invented one. Empty questions or questions without sources get a fixed answer without calling the model.
 * **Decoding**: thinking mode disabled (`enable_thinking=False`), greedy decoding (`do_sample=False`), `repetition_penalty=1.1`, at most 150 new tokens.
@@ -276,7 +276,7 @@ AI assistance was used during this project for:
 * Exploring and comparing Python chunking libraries (`chonkie`, `tree-sitter`, `langchain-text-splitters`).
 * Debugging edge cases in `Chunker.py` (character index alignment, overlap bounds) and `Cli.py` (`pathlib` refactoring, `mypy --strict` type errors).
 * Structuring the `Makefile` evaluation rules and drafting/reviewing the `README.md` documentation.
-* Optimising answer generation in `Generator.py` (disabling thinking mode, greedy decoding, prompt structure, token budget, thread count, refusal fallback), measuring each change on sample questions, and analysing the generated answers against the reference answers.
+* Optimising answer generation in `Generator.py` (disabling thinking mode, greedy decoding, prompt structure, context limit, thread count, refusal fallback), measuring each change on sample questions, and analysing the generated answers against the reference answers.
 * Hardening the CLI against degenerate inputs (input validation, JSON loading, recall computation aligned with `moulinette`).
 
 All architectural decisions, code integration, testing, and validation against `moulinette` were reviewed, understood, and verified manually.

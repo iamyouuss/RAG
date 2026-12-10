@@ -40,6 +40,9 @@ class Indexer():
         tokens = TOKEN_PATTERN.findall(content.lower())
         return [word for word in tokens if word not in ENGLISH_STOP_WORDS]
 
+    def index_word(self, word: str, chunk_nb: str) -> None:
+        self.index[word][chunk_nb] += 1
+
     def index_source(self, content: str, chunk_nb: str) -> None:
         """Add a chunk's word frequencies to the inverted index.
 
@@ -49,4 +52,8 @@ class Indexer():
         """
         words_list = self.clean_content(content)
         for word in words_list:
-            self.index[word][chunk_nb] += 1
+            self.index_word(word, chunk_nb)
+            if "_" in word or "-" in word:
+                for subword in re.split(r"[_-]+", word):
+                    if subword and subword != word:
+                        self.index_word(subword, chunk_nb)
