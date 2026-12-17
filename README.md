@@ -32,7 +32,7 @@ You can also use the provided `Makefile` rules:
 | `make run` | Run the full pipeline: `index` → `search_dataset` → `moulinette` (if present at `./moulinette`) → `answer_dataset`, on both public datasets |
 | `make debug` | Run the CLI under Python's `pdb` debugger (`python -m pdb -m src`) |
 | `make clean` | Remove temporary caches (`__pycache__`, `.mypy_cache`) |
-| `make fclean` | `clean` + remove generated data (`data/processed`, `data/output`) |
+| `make fclean` | `clean` + remove generated data (`data/processed`, `data/output`) and the virtual environment (`.venv`) |
 | `make lint` | Run `flake8 .` and `mypy .` with the mandatory flags |
 | `make lint-strict` | Run `flake8 .` and `mypy . --strict` |
 
@@ -181,8 +181,8 @@ Because Python code and Markdown documentation have different structures, `Chunk
 
 Retrieval relies on a classic lexical ranking function, **BM25 (Okapi)**, computed on an inverted index persisted in `data/processed/`:
 
-* **Indexing (`Indexer`)**: each chunk is lower-cased and split on `\w+` (so `load_lora_adapter`, `VLLM_RPC_TIMEOUT` or `--max-model-len` parts stay matchable as identifiers), English stop words are removed, and the term frequency of every remaining word is stored per chunk: `index[word][chunk_id] = tf`. `sources.json` maps each `chunk_id` to its `MinimalSource` (exact `file_path` and character offsets).
-* **Scoring (`Retriever`)**: the query goes through the same cleaning, then every chunk containing at least one query word is scored with
+* **Indexing (`Indexer`)**: each chunk is lower-cased and split on `\w+` (so `load_lora_adapter`, `VLLM_RPC_TIMEOUT` or `--max-model-len` parts stay matchable as identifiers), English stop words are removed, and the term frequency of every remaining word is stored per chunk: `index[word][chunk_id] = tf`. An identifier containing `_` is indexed both whole and split into its parts (`load_lora_adapter` → `load_lora_adapter`, `load`, `lora`, `adapter`), and a question goes through the same function, so its identifiers are split the same way: a question written in plain words ("load a LoRA adapter") or quoting the identifier both match the code that defines it. This raised code Recall@5 from 56.6% to 71.7%. `sources.json` maps each `chunk_id` to its `MinimalSource` (exact `file_path` and character offsets).
+* **Scoring (`Retriever`)**: the query goes through the same cleaning (`Indexer.clean_content`), then every chunk containing at least one query word is scored with
 
   `score(chunk) = Σ_word IDF(word) · tf·(k1 + 1) / (tf + k1·(1 − b + b·len(chunk)/avg_len))`
 
@@ -204,31 +204,46 @@ Retrieval relies on a classic lexical ranking function, **BM25 (Okapi)**, comput
 
 ## Performance Analysis
 
-Measured on the public datasets with the provided `moulinette` (`--k 10 --max_context_length 2000`), on an Intel Core Ultra 7 265 (CPU only):
+Retrieval measured on the public datasets with the provided `moulinette` (`--k 10 --max_context_length 2000`), on an Intel Core i5-7500 (4 cores, CPU only):
 
 | Metric | Target Requirement | Measured Result |
 | :--- | :--- | :--- |
-| **Indexing Time** | $\le$ 5 minutes | **13 s** (1969 files, 14698 chunks) |
-| **Retrieval Throughput** | $\le$ 90s for 200 questions | **~5 s** for 199 questions (index loading included) |
-| **Docs Recall@5** | $\ge$ 80.0% | **89.0%** (R@1 67.0%, R@3 85.0%, R@10 92.0%) |
-| **Code Recall@5** | $\ge$ 50.0% | **56.6%** (R@1 38.4%, R@3 51.5%, R@10 66.7%) |
+| **Indexing Time** | $\le$ 5 minutes | **26 to 45 s** over several runs (1969 files found, 1847 non-empty files indexed, 14698 chunks) |
+| **Retrieval Throughput** | $\le$ 90s for 200 questions | **18 to 28 s** for 199 questions over several runs (both datasets, index loading included) |
+| **Docs Recall@5** | $\ge$ 80.0% | **90.0%** (R@1 62.0%, R@3 84.0%, R@10 92.0%) |
+| **Code Recall@5** | $\ge$ 50.0% | **71.7%** (R@1 48.5%, R@3 65.7%, R@10 75.8%) |
 
 ### Effect of the chunk size on recall@k
 
-| `--max_chunk_size` | Docs R@1 | Docs R@5 | Code R@1 | Code R@5 |
-| :--- | :--- | :--- | :--- | :--- |
-| 500 | 65.0% | 84.0% | 32.3% | **48.5%** (below threshold) |
-| 1000 | 63.0% | 86.0% | 34.3% | 56.6% |
-| 1500 | 63.0% | 89.0% | 34.3% | 57.6% |
-| 2000 (default) | 67.0% | 89.0% | 38.4% | 56.6% |
+| `--max_chunk_size` | Chunks | Docs R@1 | Docs R@5 | Code R@1 | Code R@5 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| 500 | 69651 | 66.0% | 83.0% | 38.4% | 60.6% |
+| 1000 | 32462 | 61.0% | 86.0% | 42.4% | 68.7% |
+| 1500 | 20128 | 58.0% | 86.0% | 47.5% | 68.7% |
+| 2000 (default) | 14698 | 62.0% | **90.0%** | 48.5% | **71.7%** |
 
-Small chunks hurt recall: a 500-character chunk overlaps a smaller part of the reference span (lower IoU), and BM25 gets fewer words to match a paraphrased question. From 1500 characters on, recall is stable; 2000 gives the best Recall@1.
+Small chunks hurt recall: a 500-character chunk overlaps a smaller part of the reference span (lower IoU), and BM25 gets fewer words to match a paraphrased question. 2000 characters, the largest size allowed, gives the best Recall@5 on both datasets.
+
+### Effect of the BM25 parameters on Recall@5
+
+| Setting | Docs | Code |
+| :--- | :--- | :--- |
+| `k1 = 1.5`, `b = 0.75` (default) | **90.0%** | 71.7% |
+| `k1 = 0` (term frequency ignored) | 80.0% | 70.7% |
+| `k1 = 2` | 89.0% | 72.7% |
+| `b = 0` (no length normalisation) | 86.0% | 72.7% |
+| `b = 1` (full length normalisation) | 88.0% | 68.7% |
+| Plain TF-IDF (`tf × ln(N/df)`) instead of BM25 | 44.0% | 37.4% |
+
+The standard values give the best docs recall; `k1 = 2` or `b = 0` gain one point on the code dataset but lose one to four points on the docs dataset.
 
 ### Answer generation
 
+Measured on an Intel Core Ultra 7 265 (CPU only):
+
 | | Before optimisation | After |
 | :--- | :--- | :--- |
-| Time per question | ~17 s | **~5-6 s** (a full 100-question dataset in ~10 min) |
+| Time per question | ~17 s | **~6.5 s** (a full 100-question dataset in ~11 min) |
 | Answers containing a truncated `<think>` block (30-question sample) | 3 | 0 |
 | "I don't know" answers (same 30-question sample) | 4 | 0 |
 | Refusals although the context held the answer (35-question sample, final version) | - | 0 |
@@ -240,8 +255,8 @@ When the right source is in the context, the answers are mostly correct or parti
 ## Design Decisions
 
 * **`chonkie` for Dual-Strategy Chunking:** Lightweight, fast on CPU, and natively exposes character-level `start_index` and `end_index` for both Tree-sitter AST code chunking and Markdown recursive chunking.
-* **BM25 over TF-IDF:** term-frequency saturation (`k1`) and length normalisation (`b`) avoid favouring long chunks that repeat a common word, which matters on code where identifiers are repeated many times.
-* **Exact identifiers kept in the index:** tokens are split on `\w+` without stemming, so a question quoting `enable_prompt_embeds` matches the chunk that defines it.
+* **BM25 over TF-IDF:** term-frequency saturation (`k1`) and length normalisation (`b`) avoid favouring long chunks that repeat a common word, which matters on code where identifiers are repeated many times. On this index, plain TF-IDF reaches only 44.0% (docs) and 37.4% (code) Recall@5, against 90.0% and 71.7% with BM25.
+* **Identifiers kept whole and split:** tokens are split on `\w+` without stemming, so a question quoting `enable_prompt_embeds` matches the chunk that defines it; the parts of an identifier (`enable`, `prompt`, `embeds`) are added as well, on both the chunk and the question side, so a question written in plain words matches it too.
 * **Pydantic v2 Models:** Enforces strict schema validation between pipeline stages and ensures JSON outputs match the exact structure expected by `moulinette`.
 * **Generation one question at a time:** batching was measured slower on CPU (8.7 s/question with batch 1, 13.1 s with batch 4, 19.3 s with batch 8): padding adds work and every sequence of a batch waits for the longest answer.
 * **Half of the logical cores for PyTorch:** on a hybrid CPU (performance + efficiency cores), using every core was slower (8.7 s vs 6.4 s per question with 8 threads): fast cores wait for slow ones at every matrix product.

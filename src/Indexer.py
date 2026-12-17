@@ -29,7 +29,11 @@ class Indexer():
             str, defaultdict[str, int]] = defaultdict(lambda: defaultdict(int))
 
     def clean_content(self, content: str) -> list[str]:
-        """Normalize content and remove English stop words.
+        """Normalize content, split identifiers and remove English stop words.
+
+        A word containing underscores is kept whole and its parts are added
+        too: "load_lora_adapter" gives "load_lora_adapter", "load", "lora"
+        and "adapter".
 
         Args:
             content: Text content to tokenize and clean.
@@ -37,11 +41,12 @@ class Indexer():
         Returns:
             A list of normalized words that are not stop words.
         """
-        tokens = TOKEN_PATTERN.findall(content.lower())
-        return [word for word in tokens if word not in ENGLISH_STOP_WORDS]
-
-    def index_word(self, word: str, chunk_nb: str) -> None:
-        self.index[word][chunk_nb] += 1
+        words = []
+        for token in TOKEN_PATTERN.findall(content.lower()):
+            words.append(token)
+            if "_" in token:
+                words.extend(part for part in token.split("_") if part)
+        return [word for word in words if word not in ENGLISH_STOP_WORDS]
 
     def index_source(self, content: str, chunk_nb: str) -> None:
         """Add a chunk's word frequencies to the inverted index.
@@ -50,10 +55,5 @@ class Indexer():
             content: Text content of the source chunk.
             chunk_nb: Identifier assigned to the source chunk.
         """
-        words_list = self.clean_content(content)
-        for word in words_list:
-            self.index_word(word, chunk_nb)
-            if "_" in word or "-" in word:
-                for subword in re.split(r"[_-]+", word):
-                    if subword and subword != word:
-                        self.index_word(subword, chunk_nb)
+        for word in self.clean_content(content):
+            self.index[word][chunk_nb] += 1

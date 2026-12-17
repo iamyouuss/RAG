@@ -104,10 +104,10 @@ class Retriever():
         bm25_scores: defaultdict[str, float] = defaultdict(float)
         for word in query_words:
             if word in self.index:
-                df = len(self.index[word])
+                doc_frequency = len(self.index[word])
                 for chunk_id, tf in self.index[word].items():
                     doc_length = self.sources[chunk_id].size
-                    idf = self.inverted_document_frequency(df)
+                    idf = self.inverted_document_frequency(doc_frequency)
                     score = self.term_score(tf, doc_length)
                     bm25_scores[chunk_id] += (idf * score)
         return self.get_top_k_sources(bm25_scores, max_k)

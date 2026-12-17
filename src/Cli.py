@@ -299,7 +299,7 @@ class CLI():
 
     def _get_recall(self, search_results: StudentSearchResults,
                     rag: RagDataset, k: int) -> float:
-        """Calculate recall@k like the moulinette does.
+        """Calculate recall@k with the official evaluation definition.
 
         For each question, recall is the share of its expected sources that
         overlap (IoU >= 0.05, same file) one of the top-k retrieved sources.
