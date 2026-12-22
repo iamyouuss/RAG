@@ -26,7 +26,6 @@ class CLI():
         """Initialize a CLI instance."""
         self.files_path: list[str]
 
-    @staticmethod
     def _valid_k(k: object) -> bool:
         """Check that k is a strictly positive integer and explain if not.
 
@@ -42,7 +41,6 @@ class CLI():
             return False
         return True
 
-    @staticmethod
     def _load_json(path: str | Path, model: type[ModelT]) -> ModelT | None:
         """Read a JSON file and validate it against a pydantic model.
 
@@ -60,14 +58,12 @@ class CLI():
             print(f"Error: file '{path}' not found")
         except json.JSONDecodeError:
             print(f"Error: '{path}' is not valid JSON")
-        except ValidationError as e:
-            print(f"Error: '{path}' does not match the {model.__name__} "
-                  f"format: {e.error_count()} validation error(s)")
+        except ValidationError:
+            print(f"Error: '{path}' does not match the {model.__name__} ")
         except (OSError, UnicodeDecodeError) as e:
             print(f"Error: cannot read '{path}': {e}")
         return None
 
-    @staticmethod
     def _save_json(data: BaseModel, save_directory: str | Path,
                    file_name: str) -> Path | None:
         """Write a pydantic model as JSON in a directory.
@@ -106,9 +102,9 @@ class CLI():
             print("Cannot access processed data for retrieving. "
                   "Did you run the 'index' command?")
         except (json.JSONDecodeError, ValidationError, KeyError,
-                OSError) as e:
-            print(f"Processed data in '{processed_dir}' is corrupted "
-                  f"({type(e).__name__}). Run the 'index' command again.")
+                OSError):
+            print(f"Processed data in '{processed_dir}' is corrupted. "
+                  "Run the 'index' command again.")
         return None
 
     def _process_data(self, path_to_raw: str | Path) -> None:
@@ -278,7 +274,6 @@ class CLI():
             print(f"Saved student_search_results_and_answer to "
                   f"'{path_to_save}'")
 
-    @staticmethod
     def _calculate_iou(start1: int, end1: int, start2: int, end2: int
                        ) -> float:
         """Calculate the intersection-over-union of two character ranges.

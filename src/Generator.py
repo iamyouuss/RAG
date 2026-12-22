@@ -37,13 +37,11 @@ class Generator():
         Args:
             model_name: Hugging Face model name used for answer generation.
         """
-        # Using half of the cores is faster on CPUs that mix fast and slow
-        # cores: with all of them, the fast cores wait for the slow ones.
         torch.set_num_threads(max(1, (os.cpu_count() or 2) // 2))
         self.pipe = pipeline("text-generation", model=model_name,
                              dtype=torch.float32)
 
-    def retrieve_chunk(self, source: MinimalSource) -> str:
+    def _retrieve_chunk(self, source: MinimalSource) -> str:
         """Read the exact character range represented by a source.
 
         Args:
@@ -62,8 +60,8 @@ class Generator():
         except (OSError, UnicodeDecodeError):
             return ""
 
-    def build_context(self, question: str, sources: list[MinimalSource]
-                      ) -> list[dict[str, str]]:
+    def _build_context(self, question: str, sources: list[MinimalSource]
+                       ) -> list[dict[str, str]]:
         """Build a chat prompt containing the sources and the question.
 
         Args:
@@ -74,7 +72,7 @@ class Generator():
             A list of system and user chat messages.
         """
         context = "\n\n".join(
-            f"[Source {i}] {s.file_path}\n```\n{self.retrieve_chunk(s)}\n```"
+            f"[Source {i}] {s.file_path}\n```\n{self._retrieve_chunk(s)}\n```"
             for i, s in enumerate(sources, 1))
         context = context[:MAX_CONTEXT_CHARS]
         return [
@@ -84,7 +82,7 @@ class Generator():
                 "Answer the question using the sources above.")}
         ]
 
-    def generate(self, prompt: list[dict[str, str]]) -> str:
+    def _generate(self, prompt: list[dict[str, str]]) -> str:
         """Generate a short answer for a chat prompt.
 
         Args:
@@ -103,7 +101,7 @@ class Generator():
         text = str(output[0]["generated_text"][-1]["content"])
         return text.split("</think>")[-1].strip()
 
-    def is_refusal(self, answer: str) -> bool:
+    def _is_refusal(self, answer: str) -> bool:
         """Tell whether an answer says the sources lack the information.
 
         Args:
@@ -133,12 +131,12 @@ class Generator():
         if not question.strip() or not sources:
             answer = NO_SOURCE_ANSWER
         else:
-            answer = self.generate(
-                self.build_context(question, sources[:NB_SOURCES]))
-            if self.is_refusal(answer) and len(sources) > NB_SOURCES:
-                answer = self.generate(self.build_context(
+            answer = self._generate(
+                self._build_context(question, sources[:NB_SOURCES]))
+            if self._is_refusal(answer) and len(sources) > NB_SOURCES:
+                answer = self._generate(self._build_context(
                     question, sources[NB_SOURCES:2 * NB_SOURCES]))
-            if self.is_refusal(answer):
+            if self._is_refusal(answer):
                 answer = NOT_FOUND_ANSWER
         return MinimalAnswer(
             question_id=search_results.question_id,
