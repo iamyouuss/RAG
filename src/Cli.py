@@ -10,6 +10,7 @@ from .models import (AnsweredQuestion, MinimalAnswer, MinimalSearchResults,
 from pathlib import Path
 from pydantic import BaseModel, ValidationError
 import os
+import sys
 import json
 from tqdm import tqdm
 
@@ -26,7 +27,7 @@ class CLI():
         """Initialize a CLI instance."""
         self.files_path: list[str]
 
-    def _valid_k(k: object) -> bool:
+    def _valid_k(self, k: object) -> bool:
         """Check that k is a strictly positive integer and explain if not.
 
         Args:
@@ -41,7 +42,8 @@ class CLI():
             return False
         return True
 
-    def _load_json(path: str | Path, model: type[ModelT]) -> ModelT | None:
+    def _load_json(self, path: str | Path, model: type[ModelT]
+                   ) -> ModelT | None:
         """Read a JSON file and validate it against a pydantic model.
 
         Args:
@@ -59,12 +61,13 @@ class CLI():
         except json.JSONDecodeError:
             print(f"Error: '{path}' is not valid JSON")
         except ValidationError:
-            print(f"Error: '{path}' does not match the {model.__name__} ")
+            print(f"Error: '{path}' does not match the "
+                  f"{model.__name__} format")
         except (OSError, UnicodeDecodeError) as e:
             print(f"Error: cannot read '{path}': {e}")
         return None
 
-    def _save_json(data: BaseModel, save_directory: str | Path,
+    def _save_json(self, data: BaseModel, save_directory: str | Path,
                    file_name: str) -> Path | None:
         """Write a pydantic model as JSON in a directory.
 
@@ -137,10 +140,10 @@ class CLI():
             print(f"Invalid value for max_chunk_size: {max_chunk_size!r}. "
                   "It should be an integer between 1 and "
                   f"{MAX_ALLOWED_CHUNK_SIZE}.")
-            return
+            sys.exit(1)
         if not os.path.isdir(raw_dir):
             print(f"Error: raw data directory '{raw_dir}' not found")
-            return
+            sys.exit(1)
         self._process_data(raw_dir)
 
         indexer = Indexer()
@@ -164,7 +167,7 @@ class CLI():
                 json.dump(indexer.index, f, indent=4)
         except OSError as e:
             print(f"Error occurred while saving index and sources: {e}")
-            return
+            sys.exit(1)
         print(f"Ingestion complete! Indexed {len(chunker.sources)} chunks "
               f"under '{processed_dir}'")
 
@@ -178,10 +181,10 @@ class CLI():
             processed_dir: Directory containing processed retrieval data.
         """
         if not self._valid_k(k):
-            return
+            sys.exit(1)
         retriever = self._init_retriever(processed_dir)
         if retriever is None:
-            return
+            sys.exit(1)
         sources = retriever.single_retrieve(str(query), k)
         if not sources:
             print("No source found for this query.")
@@ -201,19 +204,20 @@ class CLI():
             processed_dir: Directory containing processed retrieval data.
         """
         if not self._valid_k(k):
-            return
+            sys.exit(1)
         rag_dataset = self._load_json(dataset_path, RagDataset)
         if rag_dataset is None:
-            return
+            sys.exit(1)
         retriever = self._init_retriever(processed_dir)
         if retriever is None:
-            return
+            sys.exit(1)
 
         ssr: StudentSearchResults = retriever.dataset_retrieve(rag_dataset, k)
         path_to_save = self._save_json(ssr, save_directory,
                                        Path(dataset_path).name)
-        if path_to_save is not None:
-            print(f"Search results saved under '{path_to_save}'")
+        if path_to_save is None:
+            sys.exit(1)
+        print(f"Search results saved under '{path_to_save}'")
 
     def answer(self, query: str, k: int = 10,
                processed_dir: str | Path = Paths.PROCESSED) -> None:
@@ -225,10 +229,10 @@ class CLI():
             processed_dir: Directory containing processed retrieval data.
         """
         if not self._valid_k(k):
-            return
+            sys.exit(1)
         retriever = self._init_retriever(processed_dir)
         if retriever is None:
-            return
+            sys.exit(1)
         query = str(query)
         sources: list[MinimalSource] = retriever.single_retrieve(query, k)
         if not sources:
@@ -261,7 +265,7 @@ class CLI():
         ssr = self._load_json(student_search_results_path,
                               StudentSearchResults)
         if ssr is None:
-            return
+            sys.exit(1)
         print(f"Loaded {len(ssr.search_results)} questions")
         if ssr.search_results:
             ssra: StudentSearchResultsAndAnswer = (
@@ -270,11 +274,12 @@ class CLI():
             ssra = StudentSearchResultsAndAnswer(search_results=[], k=ssr.k)
         path_to_save = self._save_json(ssra, save_directory,
                                        Path(student_search_results_path).name)
-        if path_to_save is not None:
-            print(f"Saved student_search_results_and_answer to "
-                  f"'{path_to_save}'")
+        if path_to_save is None:
+            sys.exit(1)
+        print(f"Saved student_search_results_and_answer to "
+              f"'{path_to_save}'")
 
-    def _calculate_iou(start1: int, end1: int, start2: int, end2: int
+    def _calculate_iou(self, start1: int, end1: int, start2: int, end2: int
                        ) -> float:
         """Calculate the intersection-over-union of two character ranges.
 
@@ -340,10 +345,10 @@ class CLI():
         search_results = self._load_json(student_search_results_path,
                                          StudentSearchResults)
         if search_results is None:
-            return
+            sys.exit(1)
         rag = self._load_json(dataset_path, RagDataset)
         if rag is None:
-            return
+            sys.exit(1)
 
         answered_ids = {q.question_id for q in rag.rag_questions
                         if isinstance(q, AnsweredQuestion) and q.sources}
@@ -352,7 +357,7 @@ class CLI():
         if total_qst == 0:
             print("No valid questions found to evaluate: the search results "
                   "and the answered dataset share no question with sources.")
-            return
+            sys.exit(1)
 
         print(f"Evaluation results for {total_qst} questions")
         print("====================================")

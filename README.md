@@ -24,6 +24,17 @@ This project uses **`uv`** for dependency and environment management. From the r
 uv sync
 ```
 
+The `data/` directory and the `moulinette` binary are not versioned. Place them as follows before running the pipeline:
+
+```text
+data/raw/vllm-0.10.1/                 vLLM corpus to index
+data/datasets/UnansweredQuestions/    dataset_docs_public.json, dataset_code_public.json
+data/datasets/AnsweredQuestions/      dataset_docs_public.json, dataset_code_public.json
+moulinette                            official evaluation binary (optional)
+```
+
+`Qwen/Qwen3-0.6B` is downloaded from Hugging Face the first time an answer is generated, then read from the local cache.
+
 You can also use the provided `Makefile` rules:
 
 | Command | Description |
@@ -37,6 +48,15 @@ You can also use the provided `Makefile` rules:
 | `make lint-strict` | Run `flake8 .` and `mypy . --strict` |
 
 `flake8` and `mypy` only check the project sources: the vLLM corpus (`data/`) and the virtual environment (`.venv/`) are excluded in `.flake8` and `pyproject.toml`.
+
+To run the pipeline on other datasets, override the `Makefile` variables. For example, with the private datasets under `data/datasets/private/`:
+
+```bash
+make run \
+  UQST_DIR=data/datasets/private/UnansweredQuestions \
+  AQST_DIR=data/datasets/private/AnsweredQuestions \
+  DATASETS="dataset_docs_private.json dataset_code_private.json"
+```
 
 ### Full Evaluation Pipeline Commands
 
@@ -133,6 +153,17 @@ Retrieve context and generate a grounded answer for a single question:
 uv run python -m src answer "What HTTP endpoint is used to dynamically load a LoRA adapter in vLLM?" --k 5
 ```
 
+### Command Options
+
+| Command | Required | Optional (default) |
+| :--- | :--- | :--- |
+| `index` | - | `--max_chunk_size` (2000), `--raw_dir` (`data/raw`), `--processed_dir` (`data/processed`) |
+| `search` | `query` | `--k` (10), `--processed_dir` |
+| `search_dataset` | `--dataset_path` | `--k` (10), `--save_directory` (`data/output/search_results/UnansweredQuestions`), `--processed_dir` |
+| `answer` | `query` | `--k` (10), `--processed_dir` |
+| `answer_dataset` | `--student_search_results_path` | `--save_directory` (`data/output/search_results_and_answer/UnansweredQuestions`) |
+| `evaluate` | `--student_search_results_path`, `--dataset_path` | - |
+
 ---
 
 ## System Architecture
@@ -161,7 +192,7 @@ src/Generator.py ──► Builds context prompt and generates answers with Qwen
 data/output/ (StudentSearchResults & StudentSearchResultsAndAnswer JSON)
 ```
 
-* **`src/models.py`**: Pydantic v2 data models (`MinimalSource`, `UnansweredQuestion`, `AnsweredQuestion`, `RagDataset`, `MinimalSearchResults`, `MinimalAnswer`, `StudentSearchResults`, `StudentSearchResultsAndAnswer`) and centralized `Paths` configuration.
+* **`src/models.py`**: Pydantic data models (`MinimalSource`, `UnansweredQuestion`, `AnsweredQuestion`, `RagDataset`, `MinimalSearchResults`, `MinimalAnswer`, `StudentSearchResults`, `StudentSearchResultsAndAnswer`) and centralized `Paths` configuration.
 * **`src/Cli.py` & `src/__main__.py`**: Python Fire CLI exposing `index`, `search`, `search_dataset`, `answer`, `answer_dataset`, and `evaluate`, with `tqdm` progress bars and graceful error handling for edge cases (empty or nonsensical queries, `k=0` or non-integer `k`, `max_chunk_size` outside `1..2000`, missing files, directories given as files, malformed JSON, JSON not matching the models, unwritable output directories, `Ctrl+C`). Every input and output path is a CLI argument.
 * **`src/Generator.py`**: loads `Qwen/Qwen3-0.6B` with `transformers`, builds the prompt from the retrieved spans (read back from the corpus files) and generates the answers.
 
@@ -204,7 +235,7 @@ Retrieval relies on a classic lexical ranking function, **BM25 (Okapi)**, comput
 
 ## Performance Analysis
 
-Retrieval measured on the public datasets with the provided `moulinette` (`--k 10 --max_context_length 2000`), on an Intel Core i5-7500 (4 cores, CPU only):
+Retrieval measured on the public datasets with the provided `moulinette` (`--k 10 --max_context_length 2000`):
 
 | Metric | Target Requirement | Measured Result |
 | :--- | :--- | :--- |
@@ -213,43 +244,6 @@ Retrieval measured on the public datasets with the provided `moulinette` (`--k 1
 | **Docs Recall@5** | $\ge$ 80.0% | **90.0%** (R@1 62.0%, R@3 84.0%, R@10 92.0%) |
 | **Code Recall@5** | $\ge$ 50.0% | **71.7%** (R@1 48.5%, R@3 65.7%, R@10 75.8%) |
 
-### Effect of the chunk size on recall@k
-
-| `--max_chunk_size` | Chunks | Docs R@1 | Docs R@5 | Code R@1 | Code R@5 |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| 500 | 69651 | 66.0% | 83.0% | 38.4% | 60.6% |
-| 1000 | 32462 | 61.0% | 86.0% | 42.4% | 68.7% |
-| 1500 | 20128 | 58.0% | 86.0% | 47.5% | 68.7% |
-| 2000 (default) | 14698 | 62.0% | **90.0%** | 48.5% | **71.7%** |
-
-Small chunks hurt recall: a 500-character chunk overlaps a smaller part of the reference span (lower IoU), and BM25 gets fewer words to match a paraphrased question. 2000 characters, the largest size allowed, gives the best Recall@5 on both datasets.
-
-### Effect of the BM25 parameters on Recall@5
-
-| Setting | Docs | Code |
-| :--- | :--- | :--- |
-| `k1 = 1.5`, `b = 0.75` (default) | **90.0%** | 71.7% |
-| `k1 = 0` (term frequency ignored) | 80.0% | 70.7% |
-| `k1 = 2` | 89.0% | 72.7% |
-| `b = 0` (no length normalisation) | 86.0% | 72.7% |
-| `b = 1` (full length normalisation) | 88.0% | 68.7% |
-| Plain TF-IDF (`tf × ln(N/df)`) instead of BM25 | 44.0% | 37.4% |
-
-The standard values give the best docs recall; `k1 = 2` or `b = 0` gain one point on the code dataset but lose one to four points on the docs dataset.
-
-### Answer generation
-
-Measured on an Intel Core Ultra 7 265 (CPU only):
-
-| | Before optimisation | After |
-| :--- | :--- | :--- |
-| Time per question | ~17 s | **~6.5 s** (a full 100-question dataset in ~11 min) |
-| Answers containing a truncated `<think>` block (30-question sample) | 3 | 0 |
-| "I don't know" answers (same 30-question sample) | 4 | 0 |
-| Refusals although the context held the answer (35-question sample, final version) | - | 0 |
-
-When the right source is in the context, the answers are mostly correct or partially incomplete (missing items in a list). Most remaining wrong answers come from code questions whose right source was not retrieved: the 0.6B model then tends to copy a plausible value from a neighbouring chunk. Improving code retrieval is the main lever left.
-
 ---
 
 ## Design Decisions
@@ -257,12 +251,8 @@ When the right source is in the context, the answers are mostly correct or parti
 * **`chonkie` for Dual-Strategy Chunking:** Lightweight, fast on CPU, and natively exposes character-level `start_index` and `end_index` for both Tree-sitter AST code chunking and Markdown recursive chunking.
 * **BM25 over TF-IDF:** term-frequency saturation (`k1`) and length normalisation (`b`) avoid favouring long chunks that repeat a common word, which matters on code where identifiers are repeated many times. On this index, plain TF-IDF reaches only 44.0% (docs) and 37.4% (code) Recall@5, against 90.0% and 71.7% with BM25.
 * **Identifiers kept whole and split:** tokens are split on `\w+` without stemming, so a question quoting `enable_prompt_embeds` matches the chunk that defines it; the parts of an identifier (`enable`, `prompt`, `embeds`) are added as well, on both the chunk and the question side, so a question written in plain words matches it too.
-* **Pydantic v2 Models:** Enforces strict schema validation between pipeline stages and ensures JSON outputs match the exact structure expected by `moulinette`.
-* **Generation one question at a time:** batching was measured slower on CPU (8.7 s/question with batch 1, 13.1 s with batch 4, 19.3 s with batch 8): padding adds work and every sequence of a batch waits for the longest answer.
-* **Half of the logical cores for PyTorch:** on a hybrid CPU (performance + efficiency cores), using every core was slower (8.7 s vs 6.4 s per question with 8 threads): fast cores wait for slow ones at every matrix product.
 * **Refusing rather than guessing:** grading values answers grounded in the sources; a fixed "not found" answer is better than a confident invented value.
 * **`pathlib.Path` & Centralized `Paths`:** Replaces ad-hoc string concatenation with clean path composition while keeping all CLI path arguments configurable (`str | Path`).
-* **Strict Static Typing & Linting:** Full type annotations verified with `mypy --strict` and `flake8`, with third-party untyped library overrides declared in `pyproject.toml`.
 
 ---
 
@@ -271,20 +261,17 @@ When the right source is in the context, the answers are mostly correct or parti
 * **Enforcing the 2000-Character Limit with Overlap:** Merging suffix overlap with `OverlapRefinery` initially risked pushing chunks above 2000 characters or desynchronizing `end_index` from `len(chunk.text)`. This was solved by reserving the overlap budget upfront (`max_chunk_size - overlap`), recalculating `end_idx` against the original file content, and adding a hard-cap fallback slicer.
 * **`Qwen3-0.6B` Reasoning Leaks:** By default, Qwen3 emits `<think>...</think>` reasoning traces that can hit `max_new_tokens` before producing a final answer, so a truncated reasoning was saved as the answer. Disabling thinking mode in the chat template resolved truncated outputs and cut generation time (17 s to 11 s per question, before the other optimisations).
 * **"I don't know" vs hallucinations:** allowing the model to say "I don't know" made it refuse even when the context held the answer; forbidding it made it invent answers when the context did not. The compromise is a strict refusal instruction, a retry with the next sources, then a fixed "not found" answer.
-* **Lint scope:** `flake8 .` and `mypy .` also scanned `.venv/` and the vLLM corpus in `data/raw/`; both are now excluded in the configuration so that the commands of the subject run as written.
-* **Strict `mypy` Compliance:** Resolving `str | Path` CLI signatures and `chonkie`'s overloaded `__call__` return types required using `.chunk()` explicitly and installing `mypy` and `types-tqdm` inside the `uv` virtual environment.
+
 
 ---
 
 ## Resources
 
 ### References
-* **vLLM Documentation:** [https://docs.vllm.ai/](https://docs.vllm.ai/)
+* **RAG comprehension:** [https://www.stephane-robert/](https://www.stephane-robert.info/docs/developper/programmation/python/rag-introduction/)
 * **Chonkie Documentation:** [https://docs.chonkie.ai/](https://docs.chonkie.ai/)
-* **Pydantic v2 Documentation:** [https://docs.pydantic.dev/](https://docs.pydantic.dev/)
-* **Python Fire:** [https://github.com/google/python-fire](https://github.com/google/python-fire)
-* **Qwen3-0.6B Model Card:** [https://huggingface.co/Qwen/Qwen3-0.6B](https://huggingface.co/Qwen/Qwen3-0.6B)
-* **Okapi BM25 & Information Retrieval:** Robertson, S., & Zaragoza, H. (2009), *The Probabilistic Relevance Framework: BM25 and Beyond*.
+* **Python Fire:** [https://www.geeksforgeeks/python-fire-module/](https://www.geeksforgeeks.org/python/python-fire-module/)
+* **BM25 guide:** [https://www.geeksforgeeks.org/bm25-algorithm/](https://www.geeksforgeeks.org/nlp/what-is-bm25-best-matching-25-algorithm/)
 
 ### AI Usage Disclosure
 AI assistance was used during this project for:
@@ -292,6 +279,3 @@ AI assistance was used during this project for:
 * Debugging edge cases in `Chunker.py` (character index alignment, overlap bounds) and `Cli.py` (`pathlib` refactoring, `mypy --strict` type errors).
 * Structuring the `Makefile` evaluation rules and drafting/reviewing the `README.md` documentation.
 * Optimising answer generation in `Generator.py` (disabling thinking mode, greedy decoding, prompt structure, context limit, thread count, refusal fallback), measuring each change on sample questions, and analysing the generated answers against the reference answers.
-* Hardening the CLI against degenerate inputs (input validation, JSON loading, recall computation aligned with `moulinette`).
-
-All architectural decisions, code integration, testing, and validation against `moulinette` were reviewed, understood, and verified manually.

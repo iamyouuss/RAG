@@ -93,13 +93,3 @@ class Paths:
 
     DOCS_FILE = "dataset_docs_public.json"
     CODE_FILE = "dataset_code_public.json"
-
-
-class Colors():
-    """Store ANSI escape sequences for terminal text formatting."""
-
-    blue: str = "\033[1;36m"
-    green: str = "\033[32m"
-    purple: str = "\033[1;35m"
-    yellow: str = "\033[33m"
-    reset: str = "\033[0m"
